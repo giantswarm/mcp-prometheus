@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/mcp-oauth/handler"
-	"github.com/giantswarm/mcp-toolkit/brand"
+	brandmcpgo "github.com/giantswarm/mcp-toolkit/brand/mcpgo"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/spf13/cobra"
 
@@ -257,7 +257,7 @@ func runServe(transport string, debugMode bool, enableOAuth bool,
 	mcpSrv := mcpserver.NewMCPServer("mcp-prometheus", rootCmd.Version,
 		mcpserver.WithToolCapabilities(true),
 		mcpserver.WithInputSchemaValidation(),
-		brand.WithIcon(prometheusLogo),
+		brandmcpgo.WithIcon(prometheusLogo),
 	)
 
 	// Register Prometheus tools with observability instrumentation

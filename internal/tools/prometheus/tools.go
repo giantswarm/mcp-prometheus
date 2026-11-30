@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/giantswarm/mcp-oauth/handler"
-	"github.com/giantswarm/mcp-toolkit/tooldesc"
+	tooldescmcpgo "github.com/giantswarm/mcp-toolkit/tooldesc/mcpgo"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
@@ -304,7 +304,7 @@ func registerPrometheusTools(s *mcpserver.MCPServer, client *Client, sc *server.
 
 // registerTool registers one read-only tool with the truncation middleware
 // (unless advice is noTruncation) and the user-supplied middlewares.
-// description is built with tooldesc.Describe: a summary line, a blank line
+// description is built with tooldescmcpgo.Describe: a summary line, a blank line
 // and details, so muster's discovery shows the summary whole.
 //
 // All tools in this server are read-only (they query Prometheus, Mimir or
@@ -350,14 +350,14 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 	}
 
 	// Query execution tools
-	registerPrometheusTools(s, client, sc, middleware, toolExecuteQuery, tooldesc.Describe("Run a PromQL instant query: the value of a metric or expression at one point in time.",
+	registerPrometheusTools(s, client, sc, middleware, toolExecuteQuery, tooldescmcpgo.Describe("Run a PromQL instant query: the value of a metric or expression at one point in time.",
 		"For values over a time window use execute_range_query; for metric names use list_label_values with label __name__, for label names list_label_names."),
 		TruncationAdvice, handleExecuteQuery, withQueryEnhancementParams(
 			mcp.WithString("query", mcp.Required(), mcp.Description("PromQL query string")),
 			mcp.WithString("time", mcp.Description("RFC3339 or Unix timestamp; default now")),
 		)...)
 
-	registerPrometheusTools(s, client, sc, middleware, toolExecuteRangeQuery, tooldesc.Describe("Run a PromQL range query: the values of a metric or expression over a time window, one sample per step.",
+	registerPrometheusTools(s, client, sc, middleware, toolExecuteRangeQuery, tooldescmcpgo.Describe("Run a PromQL range query: the values of a metric or expression over a time window, one sample per step.",
 		"For a single point in time use execute_query."),
 		TruncationAdvice, handleExecuteRangeQuery, withQueryEnhancementParams(
 			mcp.WithString("query", mcp.Required(), mcp.Description("PromQL query string")),
@@ -367,7 +367,7 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 		)...)
 
 	// Metrics discovery tools
-	registerPrometheusTools(s, client, sc, middleware, "get_metric_metadata", tooldesc.Describe("Get a metric's metadata: its type, help text and unit.",
+	registerPrometheusTools(s, client, sc, middleware, "get_metric_metadata", tooldescmcpgo.Describe("Get a metric's metadata: its type, help text and unit.",
 		"For the metadata as each scrape target exposes it use get_targets_metadata."),
 		discoveryAdvice, handleGetMetricMetadata,
 		mcp.WithString("metric", mcp.Required(), mcp.Description("Metric name")),
@@ -375,13 +375,13 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 	)
 
 	// Label and series discovery tools
-	registerPrometheusTools(s, client, sc, middleware, "list_label_names", tooldesc.Describe("List the label names of the stored series, optionally of those matching a selector.",
+	registerPrometheusTools(s, client, sc, middleware, "list_label_names", tooldescmcpgo.Describe("List the label names of the stored series, optionally of those matching a selector.",
 		"For one label's values use list_label_values."),
 		discoveryAdvice, handleListLabelNames, withTimeFilteringParams(withLabelMatchingParams(
 			withLimitParam(),
 		)...)...)
 
-	registerPrometheusTools(s, client, sc, middleware, "list_label_values", tooldesc.Describe("List the values of one label; the label __name__ lists the metric names.",
+	registerPrometheusTools(s, client, sc, middleware, "list_label_values", tooldescmcpgo.Describe("List the values of one label; the label __name__ lists the metric names.",
 		fmt.Sprintf("Lists at most %d values, even with a higher limit; narrow with matches. "+
 			"For the full label sets of matching series use find_series.", maxListedLabelValues)),
 		discoveryAdvice, handleListLabelValues, withTimeFilteringParams(withLabelMatchingParams(
@@ -389,7 +389,7 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 			withLimitParam(),
 		)...)...)
 
-	registerPrometheusTools(s, client, sc, middleware, "find_series", tooldesc.Describe("Find time series by label matcher: the label sets of the matching series.",
+	registerPrometheusTools(s, client, sc, middleware, "find_series", tooldescmcpgo.Describe("Find time series by label matcher: the label sets of the matching series.",
 		fmt.Sprintf("Lists at most %d series, even with a higher limit; narrow with matches. "+
 			"Returns labels, not samples: for values use execute_query.", maxListedSeries)),
 		discoveryAdvice, handleFindSeries, withTimeFilteringParams(
@@ -398,32 +398,32 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 		)...)
 
 	// Target and system information tools
-	registerPrometheusTools(s, client, sc, middleware, "get_targets", tooldesc.Describe("List Prometheus's scrape targets (not on Mimir) with their health, last scrape and last error, active and dropped.",
+	registerPrometheusTools(s, client, sc, middleware, "get_targets", tooldescmcpgo.Describe("List Prometheus's scrape targets (not on Mimir) with their health, last scrape and last error, active and dropped.",
 		"For the metrics a target exposes use get_targets_metadata. "+prometheusOnlyDetails), bulkAdvice, handleGetTargets)
 
-	registerPrometheusTools(s, client, sc, middleware, "get_build_info", tooldesc.Describe("Get the Prometheus server's build information: version, revision, branch and Go version.",
+	registerPrometheusTools(s, client, sc, middleware, "get_build_info", tooldescmcpgo.Describe("Get the Prometheus server's build information: version, revision, branch and Go version.",
 		"For runtime state use get_runtime_info."), noTruncation, handleGetBuildInfo)
 
-	registerPrometheusTools(s, client, sc, middleware, "get_runtime_info", tooldesc.Describe("Get the Prometheus server's runtime information: start time, storage retention, config reload status.",
+	registerPrometheusTools(s, client, sc, middleware, "get_runtime_info", tooldescmcpgo.Describe("Get the Prometheus server's runtime information: start time, storage retention, config reload status.",
 		"For the version use get_build_info. "+prometheusOnlyDetails), noTruncation, handleGetRuntimeInfo)
 
-	registerPrometheusTools(s, client, sc, middleware, "get_flags", tooldesc.Describe("Get the command-line flags the Prometheus server was started with.",
+	registerPrometheusTools(s, client, sc, middleware, "get_flags", tooldescmcpgo.Describe("Get the command-line flags the Prometheus server was started with.",
 		"For the scrape and rule configuration use get_config. "+prometheusOnlyDetails), noTruncation, handleGetFlags)
 
-	registerPrometheusTools(s, client, sc, middleware, "get_config", tooldesc.Describe("Get the loaded Prometheus configuration file: scrape configs, rule files, remote write.",
+	registerPrometheusTools(s, client, sc, middleware, "get_config", tooldescmcpgo.Describe("Get the loaded Prometheus configuration file: scrape configs, rule files, remote write.",
 		"For the live state of the scrape targets use get_targets. "+prometheusOnlyDetails), bulkAdvice, handleGetConfig)
 
 	// Alerting tools
 	registerPrometheusTools(s, client, sc, middleware, toolGetAlerts,
-		tooldesc.Describe("List the firing and pending alerts of the Prometheus or Mimir ruler.",
+		tooldescmcpgo.Describe("List the firing and pending alerts of the Prometheus or Mimir ruler.",
 			"For the alerts that notify, not silenced or inhibited, use get_alertmanager_alerts. "+rulerTenantDetails),
 		alertsAdvice, handleGetAlerts)
 
-	registerPrometheusTools(s, client, sc, middleware, "get_alertmanagers", tooldesc.Describe("List the Alertmanager instances Prometheus discovered to send alerts to, active and dropped.",
+	registerPrometheusTools(s, client, sc, middleware, "get_alertmanagers", tooldescmcpgo.Describe("List the Alertmanager instances Prometheus discovered to send alerts to, active and dropped.",
 		"For the alerts in Alertmanager use get_alertmanager_alerts. "+prometheusOnlyDetails), noTruncation, handleGetAlertManagers)
 
 	registerTool(s, middleware, toolGetAlertmanagerAlerts,
-		tooldesc.Describe("List the alerts that notify from Alertmanager: active, not silenced or inhibited, with labels and receivers.",
+		tooldescmcpgo.Describe("List the alerts that notify from Alertmanager: active, not silenced or inhibited, with labels and receivers.",
 			fmt.Sprintf("For firing and pending alerts at the ruler use get_alerts. "+
 				"An answer over %d bytes keeps the oldest complete alerts and a truncated marker with the omitted count.", MaxResultLength)),
 		noTruncation,
@@ -442,7 +442,7 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 	)
 
 	registerPrometheusTools(s, client, sc, middleware, toolGetRules,
-		tooldesc.Describe("List the alerting and recording rules of the Prometheus or Mimir ruler, filtered server-side.",
+		tooldescmcpgo.Describe("List the alerting and recording rules of the Prometheus or Mimir ruler, filtered server-side.",
 			"Prefer the filters and exclude_alerts over a full dump. "+rulerTenantDetails),
 		bulkAdvice, handleGetRules,
 		mcp.WithString(paramRuleType, mcp.Enum(RuleTypeAlert, RuleTypeRecord),
@@ -458,13 +458,13 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 	)
 
 	// Advanced tools
-	registerPrometheusTools(s, client, sc, middleware, "get_tsdb_stats", tooldesc.Describe("Get TSDB cardinality statistics, Prometheus only: series count and the metrics and labels with the most series.",
+	registerPrometheusTools(s, client, sc, middleware, "get_tsdb_stats", tooldescmcpgo.Describe("Get TSDB cardinality statistics, Prometheus only: series count and the metrics and labels with the most series.",
 		"For the series of one metric use find_series. "+prometheusOnlyDetails),
 		bulkAdvice, handleGetTSDBStats,
 		withLimitParam(),
 	)
 
-	registerPrometheusTools(s, client, sc, middleware, "query_exemplars", tooldesc.Describe("Query exemplars for a PromQL selector: the trace IDs attached to its samples in a time window.",
+	registerPrometheusTools(s, client, sc, middleware, "query_exemplars", tooldescmcpgo.Describe("Query exemplars for a PromQL selector: the trace IDs attached to its samples in a time window.",
 		"For the metric values use execute_range_query."),
 		discoveryAdvice, handleQueryExemplars,
 		mcp.WithString("query", mcp.Required(), mcp.Description("PromQL selector")),
@@ -472,7 +472,7 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 		mcp.WithString("end", mcp.Required(), mcp.Description("End time (RFC3339)")),
 	)
 
-	registerPrometheusTools(s, client, sc, middleware, "get_targets_metadata", tooldesc.Describe("Get metric metadata per scrape target, Prometheus only: type, help text and unit as each target exposes them.",
+	registerPrometheusTools(s, client, sc, middleware, "get_targets_metadata", tooldescmcpgo.Describe("Get metric metadata per scrape target, Prometheus only: type, help text and unit as each target exposes them.",
 		"For one metric's metadata across targets use get_metric_metadata. "+prometheusOnlyDetails),
 		discoveryAdvice, handleGetTargetsMetadata,
 		mcp.WithString("match_target", mcp.Description("Label selector of the targets")),
@@ -481,7 +481,7 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 	)
 
 	// Status / health tools
-	registerPrometheusTools(s, client, sc, middleware, "check_ready", tooldesc.Describe("Check the readiness of the Prometheus or Mimir server: whether it is ready to serve traffic.",
+	registerPrometheusTools(s, client, sc, middleware, "check_ready", tooldescmcpgo.Describe("Check the readiness of the Prometheus or Mimir server: whether it is ready to serve traffic.",
 		"Use it when other tools fail to reach the server."), noTruncation, handleCheckReady)
 
 	return nil
