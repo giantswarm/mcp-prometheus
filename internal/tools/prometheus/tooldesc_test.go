@@ -6,9 +6,12 @@ import (
 	"testing"
 
 	"github.com/giantswarm/mcp-toolkit/tooldesc"
+
+	tooldescmcpgo "github.com/giantswarm/mcp-toolkit/tooldesc/mcpgo"
 	"github.com/giantswarm/mcp-toolkit/tooldesc/tooldesctest"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
+	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/mcp-prometheus/internal/server"
 )
@@ -53,13 +56,15 @@ func registeredTool(t *testing.T, name string) mcp.Tool {
 }
 
 func TestToolDescriptionBudgets(t *testing.T) {
-	if err := tooldesc.CheckServer(newToolServer(t), tooldesc.DefaultBudget); err != nil {
+	if err := tooldescmcpgo.CheckServer(newToolServer(t), tooldesc.DefaultBudget); err != nil {
 		t.Error(err)
 	}
 }
 
 func TestToolsDocIsCurrent(t *testing.T) {
-	tooldesctest.AssertServerDoc(t, newToolServer(t), toolsDocHeader, "../../../docs/tools.md")
+	page, err := tooldescmcpgo.RenderServerDoc(newToolServer(t), toolsDocHeader)
+	require.NoError(t, err)
+	tooldesctest.AssertDocFile(t, "../../../docs/tools.md", page)
 }
 
 func TestToolAnnotationsReadOnly(t *testing.T) {
