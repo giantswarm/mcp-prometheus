@@ -113,12 +113,12 @@ type Config struct {
 	// TrustedIssuers are the issuers whose JWTs the server accepts besides its
 	// own tokens, read from OAUTH_TRUSTED_ISSUERS with
 	// oauthconfig.TrustedIssuersFromEnv. An entry with idPAuthorizationServer
-	// lets clients redeem that IdP's Identity Assertion JWT Authorization
+	// lets clients exchange that IdP's Identity Assertion JWT Authorization
 	// Grants (ID-JAGs) for an access token of this server.
 	TrustedIssuers []server.TrustedIssuer
 
 	// AccessTokenFormat is "opaque" (default) or "jwt", read from
-	// OAUTH_ACCESS_TOKEN_FORMAT. ID-JAG redemption requires "jwt". JWT access
+	// OAUTH_ACCESS_TOKEN_FORMAT. Exchanging ID-JAGs for access tokens requires "jwt". JWT access
 	// tokens are signed with a key derived from MCP_OAUTH_ENCRYPTION_KEY, so
 	// replicas sharing the key sign alike.
 	AccessTokenFormat string

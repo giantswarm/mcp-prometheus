@@ -19,13 +19,11 @@ import (
 )
 
 const (
-	testIdPIssuer      = "https://dex.example.com"
-	testIDJAGClientID  = "https://muster.example.com/.well-known/oauth-client-id-jag.json"
-	idJAGGrantProfile  = "urn:ietf:params:oauth:grant-profile:id-jag"
-	jwtBearerGrantType = "urn:ietf:params:oauth:grant-type:jwt-bearer" // #nosec G101 -- grant type URN, not a credential
+	testIdPIssuer     = "https://dex.example.com"
+	testIDJAGClientID = "https://muster.example.com/.well-known/oauth-client-id-jag.json"
 )
 
-// setIDJAGEnv sets the variables that let a client redeem the IdP's ID-JAGs:
+// setIDJAGEnv sets the variables that let a client exchange the IdP's ID-JAGs for access tokens:
 // the IdP as an IdP Authorization Server, JWT access tokens and the client's
 // pinned private_key_jwt Client ID Metadata Document.
 func setIDJAGEnv(t *testing.T, accessTokenFormat string) {
@@ -45,12 +43,12 @@ func setIDJAGEnv(t *testing.T, accessTokenFormat string) {
 	require.NoError(t, err)
 	t.Setenv("OAUTH_TRUSTED_ISSUERS", string(issuers))
 	t.Setenv("OAUTH_ACCESS_TOKEN_FORMAT", accessTokenFormat)
-	t.Setenv("OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS", idJAGClientDocument(t))
+	t.Setenv("OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS", idJAGClientIDMetadataDocument(t))
 }
 
-// idJAGClientDocument is a confidential client's metadata document that only
-// redeems ID-JAGs, with its public key inline.
-func idJAGClientDocument(t *testing.T) string {
+// idJAGClientIDMetadataDocument is a confidential client's metadata document that only
+// exchanges ID-JAGs for access tokens, with its public key inline.
+func idJAGClientIDMetadataDocument(t *testing.T) string {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
@@ -58,7 +56,7 @@ func idJAGClientDocument(t *testing.T) string {
 	document, err := json.Marshal([]map[string]any{{
 		"client_id":                             testIDJAGClientID,
 		"client_name":                           "muster",
-		"grant_types":                           []string{jwtBearerGrantType},
+		"grant_types":                           []string{server.GrantTypeJWTBearer},
 		"token_endpoint_auth_methods_supported": []string{"private_key_jwt"},
 		"token_endpoint_auth_signing_alg":       "ES256",
 		"jwks":                                  jwks,
@@ -95,11 +93,11 @@ func TestConfigFromEnvRefusesMalformedClientIDMetadataDocuments(t *testing.T) {
 	}
 }
 
-// TestNewHandlerAdvertisesIDJAGRedemption checks that the configured server
+// TestNewHandlerAdvertisesIDJAGGrantProfile checks that the configured server
 // offers the jwt-bearer grant with the ID-JAG profile (draft-ietf-oauth-
 // identity-assertion-authz-grant section 7.2), which clients such as muster
-// require before redeeming an ID-JAG.
-func TestNewHandlerAdvertisesIDJAGRedemption(t *testing.T) {
+// require before exchanging an ID-JAG for an access token.
+func TestNewHandlerAdvertisesIDJAGGrantProfile(t *testing.T) {
 	setIDJAGEnv(t, "jwt")
 	cfg, err := ConfigFromEnv()
 	require.NoError(t, err)
@@ -121,8 +119,8 @@ func TestNewHandlerAdvertisesIDJAGRedemption(t *testing.T) {
 		AuthorizationGrantProfilesSupported []string `json:"authorization_grant_profiles_supported"`
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &metadata))
-	require.Contains(t, metadata.GrantTypesSupported, jwtBearerGrantType)
-	require.Equal(t, []string{idJAGGrantProfile}, metadata.AuthorizationGrantProfilesSupported)
+	require.Contains(t, metadata.GrantTypesSupported, server.GrantTypeJWTBearer)
+	require.Equal(t, []string{server.GrantProfileIDJAG}, metadata.AuthorizationGrantProfilesSupported)
 }
 
 func TestNewHandlerIDJAGRequiresJWTAccessTokens(t *testing.T) {

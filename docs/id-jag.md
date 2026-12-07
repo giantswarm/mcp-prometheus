@@ -1,10 +1,11 @@
-# ID-JAG redemption
+# Access tokens from ID-JAGs
 
 A client such as muster can get an access token for mcp-prometheus without forwarding the
 user's token and without a sign-in here. It exchanges the user's token at the enterprise
-IdP for an Identity Assertion JWT Authorization Grant (ID-JAG) for this server, then
-redeems the ID-JAG at this server's token endpoint with the JWT bearer grant
-(`urn:ietf:params:oauth:grant-type:jwt-bearer`). The flow is defined by
+IdP (the IdP Authorization Server) for an Identity Assertion JWT Authorization Grant
+(ID-JAG) for this server, then exchanges the ID-JAG for an access token at this server's
+token endpoint with the JWT bearer grant (`urn:ietf:params:oauth:grant-type:jwt-bearer`),
+in an Access Token Request. The flow is defined by
 [MCP Enterprise-Managed Authorization](https://github.com/modelcontextprotocol/ext-auth/blob/main/specification/stable/enterprise-managed-authorization/2026-07-28/enterprise-managed-authorization.mdx)
 and [draft-ietf-oauth-identity-assertion-authz-grant](https://datatracker.ietf.org/doc/draft-ietf-oauth-identity-assertion-authz-grant/).
 The access token carries the ID-JAG's `groups`, so tenant resolution works as for a sign-in.

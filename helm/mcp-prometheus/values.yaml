@@ -302,7 +302,7 @@ app:
     trustedAudiences: []
 
     # -- Access token format: "opaque" or "jwt". Rendered as
-    # OAUTH_ACCESS_TOKEN_FORMAT. Redeeming ID-JAGs (a resourceServer.trustedIssuers
+    # OAUTH_ACCESS_TOKEN_FORMAT. Exchanging ID-JAGs for access tokens (a resourceServer.trustedIssuers
     # entry with idPAuthorizationServer) requires "jwt". JWT access tokens are
     # signed with a key derived from the encryption key, so replicas that share
     # it sign alike.
@@ -319,7 +319,7 @@ app:
       # allowedClaims, allowPrivateIPJWKSHosts, openIDProvider,
       # idPAuthorizationServer and certificateAuthority, the PEM CA of the JWKS
       # endpoint as {secretKeyRef: {name, key}} or {configMapKeyRef: {name, key}}.
-      # idPAuthorizationServer: true lets a client such as muster redeem the
+      # idPAuthorizationServer: true lets a client such as muster exchange the
       # issuer's Identity Assertion JWT Authorization Grants (ID-JAGs) for an
       # access token of this server; it requires accessTokenFormat jwt. The list
       # is a trust anchor: set it only in the release's own values.
