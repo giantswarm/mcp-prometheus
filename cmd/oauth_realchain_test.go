@@ -216,6 +216,11 @@ func resolveTestHosts(t *testing.T, ip net.IP, hosts ...string) {
 	t.Cleanup(func() { net.DefaultResolver = previous })
 }
 
+// labAdminClaims are the identity claims the private IdP asserts for its user.
+func labAdminClaims() map[string]any {
+	return map[string]any{"email": "admin@lab.local", "email_verified": true, "name": "Lab Admin", "groups": []string{"platform-admins"}}
+}
+
 func (p *privateIdP) idToken(t *testing.T, aud []string) string {
 	t.Helper()
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: p.key},
@@ -223,8 +228,7 @@ func (p *privateIdP) idToken(t *testing.T, aud []string) string {
 	require.NoError(t, err)
 	claims := jwt.Claims{Issuer: p.issuer, Subject: "sub-admin", Audience: jwt.Audience(aud),
 		Expiry: jwt.NewNumericDate(time.Now().Add(30 * time.Minute)), IssuedAt: jwt.NewNumericDate(time.Now().Add(-time.Minute))}
-	extra := map[string]any{"email": "admin@lab.local", "email_verified": true, "name": "Lab Admin", "groups": []string{"platform-admins"}}
-	tok, err := jwt.Signed(signer).Claims(claims).Claims(extra).Serialize()
+	tok, err := jwt.Signed(signer).Claims(claims).Claims(labAdminClaims()).Serialize()
 	require.NoError(t, err)
 	return tok
 }

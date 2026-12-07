@@ -29,7 +29,6 @@ const (
 	idJAGClientKID   = "muster-key"
 	jwtBearerGrant   = "urn:ietf:params:oauth:grant-type:jwt-bearer" // #nosec G101 -- grant type URN, not a credential
 	jwtClientAuthURN = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
-	emailClaim       = "email"
 )
 
 // idJAGChain is the production OAuth configuration, handler and routes of a
@@ -107,8 +106,7 @@ func (c *idJAGChain) idJAG(t *testing.T, resource string) string {
 	token, err := jwt.Signed(signer).Claims(map[string]any{
 		"iss": c.idp.issuer, "sub": "sub-admin", "aud": chainIssuer, "client_id": idJAGClientID,
 		"resource": resource, "jti": rand.Text(), "iat": now.Unix(), "exp": now.Add(time.Minute).Unix(),
-		emailClaim: "admin@lab.local", "email_verified": true, "groups": []string{"platform-admins"},
-	}).Serialize()
+	}).Claims(labAdminClaims()).Serialize()
 	require.NoError(t, err)
 	return token
 }
@@ -176,7 +174,7 @@ func TestIDJAGRedemptionThroughTheProductionChain(t *testing.T) {
 	require.Equal(t, jwt.Audience{chainResource}, claims.Audience)
 
 	require.Equal(t, http.StatusNoContent, chain.callMCP(t, accessToken))
-	require.Equal(t, "admin@lab.local", chain.caller)
+	require.Equal(t, labAdminClaims()["email"], chain.caller)
 }
 
 func TestIDJAGRedemptionRefusals(t *testing.T) {
