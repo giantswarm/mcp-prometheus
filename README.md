@@ -30,6 +30,7 @@ The server then resolves the authenticated user's Mimir tenant IDs and enforces 
 - [OAuth 2.1 authentication](#oauth-21-authentication)
   - [Full OAuth flow](#full-oauth-flow)
   - [SSO token forwarding (trustedAudiences)](#sso-token-forwarding-trustedaudiences)
+  - [ID-JAG redemption (trustedIssuers)](#id-jag-redemption-trustedissuers)
 - [Multi-tenancy](#multi-tenancy)
   - [GrafanaOrganization mode (default)](#grafanaorganization-mode-default)
   - [Static mode](#static-mode)
@@ -124,6 +125,9 @@ All configuration is via environment variables.
 | `MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS` | — | Comma-separated hosts, other than the issuer's own, whose JWKS may resolve to a private address (see [below](#private-address-jwks-fetching)) |
 | `MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS` | `false` | Deprecated, no effect (see [below](#private-address-jwks-fetching)); logs a warning when `true` |
 | `OAUTH_TRUSTED_AUDIENCES` | — | Comma-separated client IDs trusted for SSO token forwarding |
+| `OAUTH_TRUSTED_ISSUERS` | — | JSON array of issuers whose JWTs are accepted (see [ID-JAG redemption](#id-jag-redemption-trustedissuers)) |
+| `OAUTH_ACCESS_TOKEN_FORMAT` | `opaque` | `opaque` or `jwt`; ID-JAG redemption requires `jwt` |
+| `OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS` | — | JSON array of Client ID Metadata Documents used without fetching them |
 | `OAUTH_STORAGE` | `memory` | Token storage: `memory` or `valkey` |
 | `VALKEY_URL` | — | Valkey/Redis address (required when `OAUTH_STORAGE=valkey`) |
 | `VALKEY_PASSWORD` | — | Valkey auth password |
@@ -327,6 +331,50 @@ mcp-prometheus will:
 
 Tokens **must** still originate from the configured provider's issuer. With the Google
 provider, list the platform's Google OAuth client ID (the one muster logs users in with) here.
+
+### ID-JAG redemption (trustedIssuers)
+
+A client such as muster can get an access token for this server without forwarding the
+user's token and without a sign-in here: it exchanges the user's token at the enterprise
+IdP for an Identity Assertion JWT Authorization Grant (ID-JAG) for this server, then
+redeems the ID-JAG at this server's token endpoint with the JWT bearer grant
+([MCP Enterprise-Managed Authorization](https://github.com/modelcontextprotocol/ext-auth/blob/main/specification/stable/enterprise-managed-authorization/2026-07-28/enterprise-managed-authorization.mdx),
+[draft-ietf-oauth-identity-assertion-authz-grant](https://datatracker.ietf.org/doc/draft-ietf-oauth-identity-assertion-authz-grant/)).
+The access token carries the ID-JAG's `groups`, so tenant resolution works as for a sign-in.
+
+Enable it with three settings (Helm values in brackets):
+
+1. `OAUTH_TRUSTED_ISSUERS` (`app.oauth.resourceServer.trustedIssuers`): an entry for the
+   IdP with `idPAuthorizationServer: true` and its `jwksURI`. An ID-JAG's `aud` must be
+   this server's issuer (`MCP_OAUTH_ISSUER`); `audiences`, required by the entry format,
+   applies to the issuer's other tokens, so list this server's issuer there too. Any
+   OpenID Provider that issues ID-JAGs works.
+   A private CA goes in `certificateAuthority` (`caFile` outside Helm).
+2. `OAUTH_ACCESS_TOKEN_FORMAT=jwt` (`app.oauth.accessTokenFormat`). The signing key is
+   derived from `MCP_OAUTH_ENCRYPTION_KEY`, so every replica signs alike.
+3. The client authenticates with `private_key_jwt`. It is identified by its Client ID
+   Metadata Document, fetched from its HTTPS URL, or pinned in
+   `OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS`
+   (`app.oauth.clientIDMetadataDocuments.preRegistered`) where the server cannot reach it.
+
+```yaml
+app:
+  oauth:
+    accessTokenFormat: jwt
+    resourceServer:
+      trustedIssuers:
+        - issuer: https://dex.example.com
+          jwksURI: https://dex.example.com/keys
+          audiences: [https://mcp-prometheus.example.com]
+          idPAuthorizationServer: true
+          certificateAuthority:
+            secretKeyRef: {name: dex-ca, key: ca.crt}
+```
+
+The IdP decides which client may get an ID-JAG for this server and with which claims; with
+Dex, that is the client's `idJAGPolicies` (`allowedAudiences`, `audienceClientIDs`,
+`audienceClaims: [groups]`). The trusted issuer list is a trust anchor: set it only in the
+release's own values.
 
 ---
 

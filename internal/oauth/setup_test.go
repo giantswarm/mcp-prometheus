@@ -2,20 +2,15 @@ package oauth
 
 import (
 	"bytes"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/giantswarm/mcp-oauth/providers/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -265,68 +260,48 @@ func TestNewHandlerMissingRedirectURL(t *testing.T) {
 	}
 }
 
-// --- newStore (package-internal) ---
+// --- valkeyConfig / storage settings ---
 
-func TestNewStoreMemory(t *testing.T) {
-	store, cleanup, err := newStore(t.Context(), Config{StorageType: ""}, slog.Default(), nil)
-	if err != nil {
-		t.Fatalf("unexpected error creating memory store: %v", err)
-	}
-	if store == nil {
-		t.Error("expected non-nil store")
-	}
-	if cleanup == nil {
-		t.Error("expected non-nil cleanup function")
-	}
-	cleanup()
+func TestValkeyConfigMissingURL(t *testing.T) {
+	_, err := valkeyConfig(Config{})
+	require.ErrorContains(t, err, "VALKEY_URL")
 }
 
-func TestNewStoreValkeyMissingURL(t *testing.T) {
-	_, _, err := newStore(t.Context(), Config{StorageType: storageTypeValkey, ValkeyURL: ""}, slog.Default(), nil)
-	if err == nil {
-		t.Error("expected error when VALKEY_URL is empty with valkey storage type")
+func TestValkeyConfig(t *testing.T) {
+	got, err := valkeyConfig(Config{ValkeyURL: "valkey:6379", ValkeyPassword: testSecret, ValkeyTLS: true, ValkeyKeyPrefix: "test:"})
+	require.NoError(t, err)
+	require.Equal(t, "valkey:6379", got.Address)
+	require.Equal(t, testSecret, got.Password)
+	require.Equal(t, "test:", got.KeyPrefix)
+	require.NotNil(t, got.TLS)
+	require.True(t, got.MigrateFamilyRevocationIndex)
+}
+
+func TestNewHandlerValkeyRequiresEncryptionKey(t *testing.T) {
+	cfg := googleConfig()
+	cfg.StorageType = storageTypeValkey
+	cfg.ValkeyURL = "127.0.0.1:1"
+	_, _, err := NewHandler(t.Context(), cfg, slog.Default())
+	require.ErrorContains(t, err, "MCP_OAUTH_ENCRYPTION_KEY")
+}
+
+// googleConfig is a complete configuration whose provider needs no network.
+func googleConfig() Config {
+	return Config{
+		Issuer:             testMCPIssuer,
+		RedirectURL:        testRedirectURL,
+		Provider:           ProviderGoogle,
+		GoogleClientID:     testGoogleClientID,
+		GoogleClientSecret: testSecret,
 	}
 }
 
-func TestNewValkeyStoreMissingURL(t *testing.T) {
-	_, _, err := newValkeyStore(Config{ValkeyURL: ""}, nil)
-	if err == nil {
-		t.Error("expected error for empty ValkeyURL")
-	}
-}
+// --- NewHandler with a provider that needs no network ---
 
-func TestNewValkeyStoreTLSBranch(t *testing.T) {
-	// With a non-empty but unreachable URL, valkey.New may fail at connect
-	// time — which is acceptable. The test verifies the TLS branch is
-	// reached without panicking.
-	_, _, err := newValkeyStore(Config{
-		ValkeyURL: "127.0.0.1:1",
-		ValkeyTLS: true,
-	}, nil)
-	// Any outcome (success or error) is fine; we just guard against panics.
-	_ = err
-}
-
-func TestNewValkeyStoreKeyPrefixBranch(t *testing.T) {
-	// Exercises the vcfg.KeyPrefix assignment branch. valkey.New will fail
-	// because 127.0.0.1:1 is unreachable, which is fine — we only need the
-	// key-prefix branch to be reached without panicking.
-	_, _, err := newValkeyStore(Config{
-		ValkeyURL:       "127.0.0.1:1",
-		ValkeyKeyPrefix: "test:",
-	}, nil)
-	_ = err
-}
-
-// --- newHandlerWithProvider (mock provider, no Dex required) ---
-
-func TestNewHandlerWithProviderMemoryStore(t *testing.T) {
-	p := mock.NewProvider()
-	cfg := Config{
-		Issuer:                  testMCPIssuer,
-		AllowPublicRegistration: true,
-	}
-	h, cleanup, err := newHandlerWithProvider(t.Context(), p, cfg, nil, slog.Default())
+func TestNewHandlerMemoryStore(t *testing.T) {
+	cfg := googleConfig()
+	cfg.AllowPublicRegistration = true
+	h, cleanup, err := NewHandler(t.Context(), cfg, slog.Default())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -336,7 +311,7 @@ func TestNewHandlerWithProviderMemoryStore(t *testing.T) {
 	}
 }
 
-func TestNewHandlerWithProviderEncryptionKey(t *testing.T) {
+func TestNewHandlerEncryptionKey(t *testing.T) {
 	key := make([]byte, 32)
 	for i := range key {
 		key[i] = byte(i)
@@ -351,8 +326,9 @@ func TestNewHandlerWithProviderEncryptionKey(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := Config{Issuer: testMCPIssuer, EncryptionKey: tt.encoded}
-			h, cleanup, err := newHandlerWithProvider(t.Context(), mock.NewProvider(), cfg, nil, slog.Default())
+			cfg := googleConfig()
+			cfg.EncryptionKey = tt.encoded
+			h, cleanup, err := NewHandler(t.Context(), cfg, slog.Default())
 			require.NoError(t, err)
 			defer cleanup()
 			require.NotNil(t, h)
@@ -360,7 +336,7 @@ func TestNewHandlerWithProviderEncryptionKey(t *testing.T) {
 	}
 }
 
-func TestNewHandlerWithProviderInvalidEncryptionKey(t *testing.T) {
+func TestNewHandlerInvalidEncryptionKey(t *testing.T) {
 	// Every rejected key fails at start with an error that names the format
 	// the server expects, so an operator can fix the Secret from the log line.
 	tests := []struct {
@@ -373,8 +349,9 @@ func TestNewHandlerWithProviderInvalidEncryptionKey(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := Config{Issuer: testMCPIssuer, EncryptionKey: tt.key}
-			_, _, err := newHandlerWithProvider(t.Context(), mock.NewProvider(), cfg, nil, slog.Default())
+			cfg := googleConfig()
+			cfg.EncryptionKey = tt.key
+			_, _, err := NewHandler(t.Context(), cfg, slog.Default())
 			require.ErrorContains(t, err, "openssl rand -base64 32")
 		})
 	}
@@ -383,7 +360,7 @@ func TestNewHandlerWithProviderInvalidEncryptionKey(t *testing.T) {
 func TestServerConfigDoesNotPassPrivateIPJWKS(t *testing.T) {
 	for _, provider := range []string{ProviderDex, ProviderGoogle} {
 		t.Run(provider, func(t *testing.T) {
-			got := serverConfig(Config{Provider: provider, AllowPrivateIPJWKS: true}, nil)
+			got := serverConfig(Config{Provider: provider, AllowPrivateIPJWKS: true})
 			require.False(t, got.AllowPrivateIPJWKS) //nolint:staticcheck // SA1019: asserting the deprecated field stays unset
 			require.Empty(t, got.AllowPrivateIPJWKSHosts)
 		})
@@ -404,17 +381,15 @@ func TestConfigFromEnvPrivateIPJWKSHosts(t *testing.T) {
 }
 
 func TestServerConfigPassesPrivateIPJWKSHosts(t *testing.T) {
-	pool := x509.NewCertPool()
 	got := serverConfig(Config{
 		Issuer:                  testMCPIssuer,
 		Provider:                ProviderDex,
 		TrustedAudiences:        []string{"muster-client"},
 		AllowPrivateIPJWKSHosts: []string{testJWKSHost},
-	}, pool)
+	})
 	require.Equal(t, testMCPIssuer, got.Issuer)
 	require.Equal(t, []string{"muster-client"}, got.TrustedAudiences)
 	require.Equal(t, []string{testJWKSHost}, got.AllowPrivateIPJWKSHosts)
-	require.Same(t, pool, got.JWKSRootCAs)
 	require.False(t, got.AllowPrivateIPJWKS) //nolint:staticcheck // SA1019: asserting the deprecated field stays unset
 }
 
@@ -442,60 +417,6 @@ func TestConfigFromEnvDexCAFile(t *testing.T) {
 	if cfg.DexCAFile != "/etc/ssl/certs/dex-ca/ca.crt" {
 		t.Errorf("DexCAFile: got %q", cfg.DexCAFile)
 	}
-}
-
-func TestLoadRootCAsEmptyPath(t *testing.T) {
-	pool, err := loadRootCAs("")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if pool != nil {
-		t.Error("expected nil pool for empty path (system trust store)")
-	}
-}
-
-func TestLoadRootCAsMissingFile(t *testing.T) {
-	if _, err := loadRootCAs(filepath.Join(t.TempDir(), "absent.crt")); err == nil {
-		t.Error("expected error for missing file")
-	}
-}
-
-func TestLoadRootCAsInvalidPEM(t *testing.T) {
-	caFile := filepath.Join(t.TempDir(), "ca.crt")
-	if err := os.WriteFile(caFile, []byte("not a certificate"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := loadRootCAs(caFile); err == nil {
-		t.Error("expected error for invalid PEM")
-	}
-}
-
-func TestLoadRootCAsValid(t *testing.T) {
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	caFile := filepath.Join(t.TempDir(), "ca.crt")
-	pemBytes := pemEncodeCert(t, server.Certificate())
-	if err := os.WriteFile(caFile, pemBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	pool, err := loadRootCAs(caFile)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if pool == nil {
-		t.Fatal("expected non-nil pool")
-	}
-
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
-	resp, err := client.Get(server.URL)
-	if err != nil {
-		t.Fatalf("request against pool-verified server: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
 }
 
 func pemEncodeCert(t *testing.T, cert *x509.Certificate) []byte {

@@ -7,5 +7,5 @@ import (
 )
 
 func TestServerConfigEnablesClientIDMetadataDocuments(t *testing.T) {
-	require.True(t, serverConfig(Config{}, nil).EnableClientIDMetadataDocuments)
+	require.True(t, serverConfig(Config{}).EnableClientIDMetadataDocuments)
 }

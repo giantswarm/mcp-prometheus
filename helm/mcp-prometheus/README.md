@@ -140,6 +140,9 @@ changed credential restarts the server:
 | app.oauth.storage.valkey.tlsEnabled | bool | `false` |  |
 | app.oauth.storage.valkey.keyPrefix | string | `"mcp-prometheus:"` |  |
 | app.oauth.trustedAudiences | list | `[]` |  |
+| app.oauth.accessTokenFormat | string | `"opaque"` | Access token format: "opaque" or "jwt". Rendered as OAUTH_ACCESS_TOKEN_FORMAT. Redeeming ID-JAGs (a resourceServer.trustedIssuers entry with idPAuthorizationServer) requires "jwt". JWT access tokens are signed with a key derived from the encryption key, so replicas that share it sign alike. |
+| app.oauth.resourceServer.trustedIssuers | list | `[]` | Issuers whose JWTs this server accepts, rendered as OAUTH_TRUSTED_ISSUERS. Each entry takes issuer, jwksURI and audiences (required) and optionally subjectClaim, acceptedTypHeaders, allowedClaims, allowPrivateIPJWKSHosts, openIDProvider, idPAuthorizationServer and certificateAuthority, the PEM CA of the JWKS endpoint as {secretKeyRef: {name, key}} or {configMapKeyRef: {name, key}}. idPAuthorizationServer: true lets a client such as muster redeem the issuer's Identity Assertion JWT Authorization Grants (ID-JAGs) for an access token of this server; it requires accessTokenFormat jwt. The list is a trust anchor: set it only in the release's own values. |
+| app.oauth.clientIDMetadataDocuments.preRegistered | list | `[]` | Documents used as configured instead of fetched, rendered as OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS, for installations that cannot reach a client's document host. Copy each from its live URL and review it; a changed list rolls the pods. |
 | app.tenancy.mode | string | `"grafana-organization"` |  |
 | app.tenancy.static.tenants | string | `""` |  |
 | app.tenancy.static.groups | object | `{}` |  |

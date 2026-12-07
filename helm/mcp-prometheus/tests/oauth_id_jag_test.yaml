@@ -1,0 +1,141 @@
+suite: OAuth trusted issuers, JWT access tokens and pinned client documents
+templates:
+  - templates/deployment.yaml
+set:
+  app.oauth.enabled: true
+  app.oauth.dexClientSecret: dex-secret
+  app.oauth.encryptionKey: encryption-key
+tests:
+  - it: renders none of the variables by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: OAUTH_TRUSTED_ISSUERS
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: OAUTH_ACCESS_TOKEN_FORMAT
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS
+      - notContains:
+          path: spec.template.spec.volumes
+          any: true
+          content:
+            name: trusted-issuer-ca
+  - it: renders an ID-JAG issuer with its CA mounted from a Secret
+    set:
+      app.oauth.accessTokenFormat: jwt
+      app.oauth.resourceServer.trustedIssuers:
+        - issuer: https://dex.example.com
+          jwksURI: https://dex.example.com/keys
+          audiences:
+            - https://mcp-prometheus.example.com
+          idPAuthorizationServer: true
+          certificateAuthority:
+            secretKeyRef:
+              name: dex-ca
+              key: tls.crt
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_ACCESS_TOKEN_FORMAT
+            value: jwt
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_TRUSTED_ISSUERS
+            value: '[{"audiences":["https://mcp-prometheus.example.com"],"caFile":"/etc/ssl/certs/trusted-issuers/trusted-issuer-0-ca.crt","idPAuthorizationServer":true,"issuer":"https://dex.example.com","jwksURI":"https://dex.example.com/keys"}]'
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: trusted-issuer-ca
+            mountPath: /etc/ssl/certs/trusted-issuers
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: trusted-issuer-ca
+            projected:
+              defaultMode: 0444
+              sources:
+                - secret:
+                    name: dex-ca
+                    items:
+                      - key: tls.crt
+                        path: trusted-issuer-0-ca.crt
+  - it: mounts a CA from a ConfigMap and leaves issuers without a CA unmounted
+    set:
+      app.oauth.resourceServer.trustedIssuers:
+        - issuer: https://idp.example.com
+          jwksURI: https://idp.example.com/jwks
+          audiences: [mcp-prometheus]
+        - issuer: https://other.example.com
+          jwksURI: https://other.example.com/jwks
+          audiences: [mcp-prometheus]
+          certificateAuthority:
+            configMapKeyRef:
+              name: other-ca
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_TRUSTED_ISSUERS
+            value: '[{"audiences":["mcp-prometheus"],"issuer":"https://idp.example.com","jwksURI":"https://idp.example.com/jwks"},{"audiences":["mcp-prometheus"],"caFile":"/etc/ssl/certs/trusted-issuers/trusted-issuer-1-ca.crt","issuer":"https://other.example.com","jwksURI":"https://other.example.com/jwks"}]'
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: trusted-issuer-ca
+            projected:
+              defaultMode: 0444
+              sources:
+                - configMap:
+                    name: other-ca
+                    items:
+                      - key: ca.crt
+                        path: trusted-issuer-1-ca.crt
+  - it: refuses an ID-JAG issuer without JWT access tokens
+    set:
+      app.oauth.resourceServer.trustedIssuers:
+        - issuer: https://dex.example.com
+          jwksURI: https://dex.example.com/keys
+          audiences: [mcp-prometheus]
+          idPAuthorizationServer: true
+    asserts:
+      - failedTemplate:
+          errorMessage: app.oauth.resourceServer.trustedIssuers[0].idPAuthorizationServer requires app.oauth.accessTokenFormat jwt
+  - it: renders pinned client documents verbatim
+    set:
+      app.oauth.clientIDMetadataDocuments.preRegistered:
+        - client_id: https://muster.example.com/.well-known/oauth-client-id-jag.json
+          client_name: muster
+          grant_types: ["urn:ietf:params:oauth:grant-type:jwt-bearer"]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS
+            value: '[{"client_id":"https://muster.example.com/.well-known/oauth-client-id-jag.json","client_name":"muster","grant_types":["urn:ietf:params:oauth:grant-type:jwt-bearer"]}]'
+  - it: renders nothing while OAuth is off
+    set:
+      app.oauth.enabled: false
+      app.oauth.accessTokenFormat: jwt
+      app.oauth.resourceServer.trustedIssuers:
+        - issuer: https://dex.example.com
+          jwksURI: https://dex.example.com/keys
+          audiences: [mcp-prometheus]
+          certificateAuthority:
+            secretKeyRef:
+              name: dex-ca
+    asserts:
+      - notContains:
+          path: spec.template.spec.volumes
+          any: true
+          content:
+            name: trusted-issuer-ca

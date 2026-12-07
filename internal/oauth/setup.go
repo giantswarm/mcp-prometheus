@@ -3,21 +3,20 @@ package oauth
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
-	mcpoauth "github.com/giantswarm/mcp-oauth"
 	"github.com/giantswarm/mcp-oauth/handler"
-	"github.com/giantswarm/mcp-oauth/providers"
+	"github.com/giantswarm/mcp-oauth/oauthconfig"
 	"github.com/giantswarm/mcp-oauth/providers/dex"
 	"github.com/giantswarm/mcp-oauth/providers/google"
 	"github.com/giantswarm/mcp-oauth/security"
-	"github.com/giantswarm/mcp-oauth/storage"
-	"github.com/giantswarm/mcp-oauth/storage/memory"
+	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/giantswarm/mcp-oauth/storage/valkey"
 )
 
@@ -110,6 +109,25 @@ type Config struct {
 	// installed on http.DefaultTransport.
 	// Empty means the system trust store alone is used. Dex only.
 	DexCAFile string
+
+	// TrustedIssuers are the issuers whose JWTs the server accepts besides its
+	// own tokens, read from OAUTH_TRUSTED_ISSUERS with
+	// oauthconfig.TrustedIssuersFromEnv. An entry with idPAuthorizationServer
+	// lets clients redeem that IdP's Identity Assertion JWT Authorization
+	// Grants (ID-JAGs) for an access token of this server.
+	TrustedIssuers []server.TrustedIssuer
+
+	// AccessTokenFormat is "opaque" (default) or "jwt", read from
+	// OAUTH_ACCESS_TOKEN_FORMAT. ID-JAG redemption requires "jwt". JWT access
+	// tokens are signed with a key derived from MCP_OAUTH_ENCRYPTION_KEY, so
+	// replicas sharing the key sign alike.
+	AccessTokenFormat string
+
+	// PreRegisteredClientIDMetadataDocuments pins Client ID Metadata Documents
+	// the server uses without fetching them, read from
+	// OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS (a JSON array), for
+	// installations that cannot reach the clients' document hosts.
+	PreRegisteredClientIDMetadataDocuments []server.ClientMetadata
 }
 
 // Supported values for [Config.Provider] / MCP_OAUTH_PROVIDER.
@@ -162,6 +180,13 @@ func ConfigFromEnv() (Config, error) {
 		AllowPrivateIPJWKSHosts:  splitList(os.Getenv("MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS")),
 		TrustedAudiences:         splitList(os.Getenv("OAUTH_TRUSTED_AUDIENCES")),
 		DexCAFile:                os.Getenv("DEX_CA_FILE"),
+		AccessTokenFormat:        os.Getenv("OAUTH_ACCESS_TOKEN_FORMAT"),
+	}
+	if cfg.TrustedIssuers, err = oauthconfig.TrustedIssuersFromEnv(); err != nil {
+		return Config{}, err
+	}
+	if cfg.PreRegisteredClientIDMetadataDocuments, err = clientIDMetadataDocumentsFromEnv(); err != nil {
+		return Config{}, err
 	}
 	if cfg.Provider == "" {
 		cfg.Provider = ProviderDex
@@ -172,6 +197,27 @@ func ConfigFromEnv() (Config, error) {
 		cfg.RedirectURL = os.Getenv("DEX_REDIRECT_URL")
 	}
 	return cfg, nil
+}
+
+// clientIDMetadataDocumentsFromEnv reads
+// OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS, a JSON array of Client ID
+// Metadata Documents. The server validates each document at start.
+func clientIDMetadataDocumentsFromEnv() ([]server.ClientMetadata, error) {
+	const name = "OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS"
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return nil, nil
+	}
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var documents []server.ClientMetadata
+	if err := decoder.Decode(&documents); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	if decoder.More() {
+		return nil, fmt.Errorf("%s: trailing data after the JSON array", name)
+	}
+	return documents, nil
 }
 
 // splitList returns the non-empty, space-trimmed entries of a comma-separated
@@ -209,9 +255,9 @@ func privateIPJWKSFromEnv() (bool, string, error) {
 	return allow, deprecated, nil
 }
 
-// NewHandler initialises the mcp-oauth Handler from the given Config.
-// It returns the handler and a cleanup function that must be called on shutdown
-// to flush and close the storage backend.
+// NewHandler initialises the mcp-oauth Handler from the given Config through
+// oauthconfig.Setup. It returns the handler and a cleanup function that must
+// be called on shutdown to drain the server and close the storage backend.
 func NewHandler(ctx context.Context, cfg Config, logger *slog.Logger) (*handler.Handler, func(), error) {
 	if cfg.Issuer == "" {
 		return nil, nil, fmt.Errorf("oauth: MCP_OAUTH_ISSUER must be set")
@@ -222,25 +268,61 @@ func NewHandler(ctx context.Context, cfg Config, logger *slog.Logger) (*handler.
 
 	warnPrivateIPJWKSInert(cfg, logger)
 
-	var (
-		provider providers.Provider
-		rootCAs  *x509.CertPool
-		err      error
-	)
-	switch cfg.Provider {
-	case "", ProviderDex:
-		provider, rootCAs, err = newDexProvider(cfg, logger)
-	case ProviderGoogle:
-		provider, err = newGoogleProvider(cfg, logger)
-	default:
-		return nil, nil, fmt.Errorf("oauth: unsupported MCP_OAUTH_PROVIDER %q (supported: %s, %s)",
-			cfg.Provider, ProviderDex, ProviderGoogle)
-	}
+	settings, err := setupSettings(cfg, logger)
 	if err != nil {
 		return nil, nil, err
 	}
+	runtime, cleanup, err := oauthconfig.Setup(settings)
+	if err != nil {
+		return nil, nil, fmt.Errorf("oauth: %w", err)
+	}
+	return runtime.Handler, func() {
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+		defer cancel()
+		if err := cleanup(shutdownCtx); err != nil {
+			logger.Warn("OAuth server shutdown failed", "error", err)
+		}
+	}, nil
+}
 
-	return newHandlerWithProvider(ctx, provider, cfg, rootCAs, logger)
+// shutdownTimeout bounds the OAuth server's drain on shutdown.
+const shutdownTimeout = 10 * time.Second
+
+// setupSettings maps cfg onto the settings oauthconfig.Setup takes: the
+// provider, its CA, token encryption and storage.
+func setupSettings(cfg Config, logger *slog.Logger) (oauthconfig.Settings, error) {
+	settings := oauthconfig.Settings{
+		Server:         serverConfig(cfg),
+		TrustedIssuers: cfg.TrustedIssuers,
+		Logger:         logger,
+	}
+	switch cfg.Provider {
+	case "", ProviderDex:
+		if err := dexSettings(cfg, logger, &settings); err != nil {
+			return oauthconfig.Settings{}, err
+		}
+	case ProviderGoogle:
+		if err := googleSettings(cfg, logger, &settings); err != nil {
+			return oauthconfig.Settings{}, err
+		}
+	default:
+		return oauthconfig.Settings{}, fmt.Errorf("oauth: unsupported MCP_OAUTH_PROVIDER %q (supported: %s, %s)",
+			cfg.Provider, ProviderDex, ProviderGoogle)
+	}
+
+	var err error
+	if settings.Encryptor, err = buildEncryptor(cfg, logger); err != nil {
+		return oauthconfig.Settings{}, err
+	}
+	if cfg.StorageType == storageTypeValkey {
+		if settings.Valkey, err = valkeyConfig(cfg); err != nil {
+			return oauthconfig.Settings{}, err
+		}
+		if settings.Encryptor == nil {
+			return oauthconfig.Settings{}, fmt.Errorf("oauth: OAUTH_STORAGE=valkey requires MCP_OAUTH_ENCRYPTION_KEY")
+		}
+	}
+	return settings, nil
 }
 
 // warnPrivateIPJWKSInert warns when a private-address JWKS setting is set to
@@ -252,126 +334,68 @@ func warnPrivateIPJWKSInert(cfg Config, logger *slog.Logger) {
 	logger.Warn("MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS (Helm app.oauth.allowPrivateIPJWKS, aliases MCP_OAUTH_ALLOW_PRIVATE_URLS and OAUTH_ALLOW_PRIVATE_URLS) has no effect and will be removed; the JWKS of the configured issuer host may resolve to a private address without it; list any other JWKS host in MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS (Helm app.oauth.allowPrivateIPJWKSHosts)")
 }
 
-// newDexProvider validates the DEX_* configuration and builds the Dex OIDC
-// provider. It also returns the CA pool loaded from DEX_CA_FILE (nil = system
-// trust store) so the caller can hand it to the JWKS validation path.
-func newDexProvider(cfg Config, logger *slog.Logger) (providers.Provider, *x509.CertPool, error) {
+// dexSettings validates the DEX_* configuration and selects the Dex provider.
+// DEX_CA_FILE verifies TLS for Dex and for the JWKS of forwarded tokens.
+func dexSettings(cfg Config, logger *slog.Logger, settings *oauthconfig.Settings) error {
 	if cfg.DexIssuerURL == "" || cfg.DexClientID == "" || cfg.DexClientSecret == "" {
-		return nil, nil, fmt.Errorf("oauth: DEX_ISSUER_URL, DEX_CLIENT_ID, DEX_CLIENT_SECRET must all be set for MCP_OAUTH_PROVIDER=%s", ProviderDex)
-	}
-
-	rootCAs, err := loadRootCAs(cfg.DexCAFile)
-	if err != nil {
-		return nil, nil, fmt.Errorf("oauth: %w", err)
-	}
-	if rootCAs != nil {
-		logger.Info("Using custom CA for Dex and JWKS TLS verification", "caFile", cfg.DexCAFile)
+		return fmt.Errorf("oauth: DEX_ISSUER_URL, DEX_CLIENT_ID, DEX_CLIENT_SECRET must all be set for MCP_OAUTH_PROVIDER=%s", ProviderDex)
 	}
 	if cfg.DeprecatedPrivateURLsEnv != "" {
 		logger.Warn("DEPRECATED: " + cfg.DeprecatedPrivateURLsEnv + " is read as MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS and will be refused in v0.14.0; remove it")
 	}
-	provider, err := dex.NewProvider(dexProviderConfig(cfg, rootCAs))
-	if err != nil {
-		return nil, nil, fmt.Errorf("oauth: create Dex provider: %w", err)
+	settings.Dex = dexProviderConfig(cfg)
+	settings.RootCAFile = cfg.DexCAFile
+	if cfg.DexCAFile != "" {
+		logger.Info("Using custom CA for Dex and JWKS TLS verification", "caFile", cfg.DexCAFile)
 	}
 	logger.Info("Using Dex OIDC provider", "issuer", cfg.DexIssuerURL)
-	return provider, rootCAs, nil
+	return nil
 }
 
 // dexProviderConfig preserves mcp-oauth's proxy handling and host-pinned redirects.
-func dexProviderConfig(cfg Config, rootCAs *x509.CertPool) *dex.Config {
+func dexProviderConfig(cfg Config) *dex.Config {
 	return &dex.Config{
 		IssuerURL:    cfg.DexIssuerURL,
 		ClientID:     cfg.DexClientID,
 		ClientSecret: cfg.DexClientSecret,
 		RedirectURL:  cfg.RedirectURL,
 		// Request groups so the tenant resolver can match GrafanaOrganization RBAC.
-		Scopes:  []string{"openid", "profile", "email", "groups", "offline_access"},
-		RootCAs: rootCAs,
+		Scopes: []string{"openid", "profile", "email", "groups", "offline_access"},
 	}
 }
 
-// newGoogleProvider validates the GOOGLE_* configuration and builds the Google
+// googleSettings validates the GOOGLE_* configuration and selects the Google
 // provider. Google's discovery, token and JWKS endpoints are public and served
-// with publicly trusted certificates, so DEX_CA_FILE and
-// DEX_CA_FILE does not apply and is ignored with a warning.
-func newGoogleProvider(cfg Config, logger *slog.Logger) (providers.Provider, error) {
+// with publicly trusted certificates, so DEX_CA_FILE does not apply and is
+// ignored with a warning.
+func googleSettings(cfg Config, logger *slog.Logger, settings *oauthconfig.Settings) error {
 	if cfg.GoogleClientID == "" || cfg.GoogleClientSecret == "" {
-		return nil, fmt.Errorf("oauth: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set for MCP_OAUTH_PROVIDER=%s", ProviderGoogle)
+		return fmt.Errorf("oauth: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set for MCP_OAUTH_PROVIDER=%s", ProviderGoogle)
 	}
 	if cfg.DexCAFile != "" {
 		logger.Warn("DEX_CA_FILE is ignored for the Google provider (Google endpoints use public CAs)", "caFile", cfg.DexCAFile)
 	}
-
-	provider, err := google.NewProvider(&google.Config{
+	settings.Google = &google.Config{
 		ClientID:     cfg.GoogleClientID,
 		ClientSecret: cfg.GoogleClientSecret,
 		RedirectURL:  cfg.RedirectURL,
 		Scopes:       googleScopes,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("oauth: create Google provider: %w", err)
 	}
 	logger.Info("Using Google OAuth provider")
-	return provider, nil
-}
-
-// loadRootCAs builds a certificate pool from the system pool plus the
-// PEM-encoded CA certificate(s) in caFile. An empty caFile yields (nil, nil),
-// selecting the system trust store everywhere the pool is consumed.
-func loadRootCAs(caFile string) (*x509.CertPool, error) {
-	if caFile == "" {
-		return nil, nil
-	}
-	// #nosec G304 G703 -- caFile is the operator-configured CA path, never request input.
-	caCert, err := os.ReadFile(caFile)
-	if err != nil {
-		return nil, fmt.Errorf("read CA file %s: %w", caFile, err)
-	}
-	pool, err := x509.SystemCertPool()
-	if err != nil {
-		pool = x509.NewCertPool()
-	}
-	if !pool.AppendCertsFromPEM(caCert) {
-		return nil, fmt.Errorf("parse CA certificate from %s", caFile)
-	}
-	return pool, nil
-}
-
-// newHandlerWithProvider wires a pre-built provider into the mcp-oauth server.
-// It is separated from NewHandler so that tests can inject a mock provider
-// without requiring a live Dex instance. rootCAs verifies JWKS endpoint TLS
-// for forwarded-ID-token validation; nil = system pool.
-func newHandlerWithProvider(ctx context.Context, provider providers.Provider, cfg Config, rootCAs *x509.CertPool, logger *slog.Logger) (*handler.Handler, func(), error) {
-	enc, err := buildEncryptor(cfg, logger)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	store, cleanup, err := newStore(ctx, cfg, logger, enc)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	srv, err := mcpoauth.NewServer(provider, store, store, store, serverConfig(cfg, rootCAs), logger)
-	if err != nil {
-		cleanup()
-		return nil, nil, fmt.Errorf("oauth: create server: %w", err)
-	}
-
-	return handler.New(srv, logger), cleanup, nil
+	return nil
 }
 
 // serverConfig builds the mcp-oauth server configuration from cfg.
-func serverConfig(cfg Config, rootCAs *x509.CertPool) *mcpoauth.ServerConfig {
-	return &mcpoauth.ServerConfig{
-		EnableClientIDMetadataDocuments: true,
-		Issuer:                          cfg.Issuer,
-		AllowPublicClientRegistration:   cfg.AllowPublicRegistration,
-		AllowRefreshTokenRotation:       true,
-		TrustedAudiences:                cfg.TrustedAudiences,
-		AllowPrivateIPJWKSHosts:         cfg.AllowPrivateIPJWKSHosts,
-		JWKSRootCAs:                     rootCAs,
+func serverConfig(cfg Config) *server.Config {
+	return &server.Config{
+		EnableClientIDMetadataDocuments:        true,
+		PreRegisteredClientIDMetadataDocuments: cfg.PreRegisteredClientIDMetadataDocuments,
+		Issuer:                                 cfg.Issuer,
+		AllowPublicClientRegistration:          cfg.AllowPublicRegistration,
+		AllowRefreshTokenRotation:              true,
+		AccessTokenFormat:                      server.AccessTokenFormat(cfg.AccessTokenFormat),
+		TrustedAudiences:                       cfg.TrustedAudiences,
+		AllowPrivateIPJWKSHosts:                cfg.AllowPrivateIPJWKSHosts,
 	}
 }
 
@@ -403,37 +427,12 @@ func buildEncryptor(cfg Config, logger *slog.Logger) (*security.Encryptor, error
 	return enc, nil
 }
 
-// combinedStore is the set of store interfaces that a single backing store must
-// implement to be usable by the mcp-oauth server.
-type combinedStore interface {
-	storage.TokenStore
-	storage.ClientStore
-	storage.FlowStore
-}
-
-// newStore creates the token storage backend based on cfg.StorageType.
-// When enc is non-nil, the backend encrypts tokens at rest.
-func newStore(_ context.Context, cfg Config, _ *slog.Logger, enc *security.Encryptor) (combinedStore, func(), error) {
-	if cfg.StorageType == storageTypeValkey {
-		return newValkeyStore(cfg, enc)
-	}
-	// Default: in-process memory store (dev / single-replica).
-	var opts []memory.Option
-	if enc != nil {
-		opts = append(opts, memory.WithEncryptor(enc))
-	}
-	s := memory.New(opts...)
-	return s, s.Stop, nil
-}
-
-// newValkeyStore creates a production Valkey storage backend.
-// When enc is non-nil, tokens are encrypted at rest with AES-256-GCM.
-func newValkeyStore(cfg Config, enc *security.Encryptor) (combinedStore, func(), error) {
+// valkeyConfig builds the Valkey storage configuration from cfg.
+func valkeyConfig(cfg Config) (*valkey.Config, error) {
 	if cfg.ValkeyURL == "" {
-		return nil, nil, fmt.Errorf("oauth: VALKEY_URL must be set when OAUTH_STORAGE=valkey")
+		return nil, fmt.Errorf("oauth: VALKEY_URL must be set when OAUTH_STORAGE=valkey")
 	}
-
-	vcfg := valkey.Config{
+	configuration := &valkey.Config{
 		Address:  cfg.ValkeyURL,
 		Password: cfg.ValkeyPassword,
 		// Every release on this key prefix writes the family revocation
@@ -442,19 +441,10 @@ func newValkeyStore(cfg Config, enc *security.Encryptor) (combinedStore, func(),
 		MigrateFamilyRevocationIndex: true,
 	}
 	if cfg.ValkeyKeyPrefix != "" {
-		vcfg.KeyPrefix = cfg.ValkeyKeyPrefix
+		configuration.KeyPrefix = cfg.ValkeyKeyPrefix
 	}
 	if cfg.ValkeyTLS {
-		vcfg.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
+		configuration.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
-
-	var opts []valkey.Option
-	if enc != nil {
-		opts = append(opts, valkey.WithEncryptor(enc))
-	}
-	s, err := valkey.New(vcfg, opts...)
-	if err != nil {
-		return nil, nil, fmt.Errorf("oauth: connect to Valkey at %s: %w", cfg.ValkeyURL, err)
-	}
-	return s, func() { s.Close() }, nil
+	return configuration, nil
 }
