@@ -20,7 +20,7 @@ import (
 
 const (
 	testIdPIssuer     = "https://dex.example.com"
-	testIDJAGClientID = "https://muster.example.com/.well-known/oauth-client-id-jag.json"
+	testIDJAGClientID = "https://muster.example.com/oauth/id-jag-client.json"
 )
 
 // setIDJAGEnv sets the variables that let a client exchange the IdP's ID-JAGs for access tokens:

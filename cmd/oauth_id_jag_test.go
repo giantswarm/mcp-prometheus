@@ -27,7 +27,7 @@ import (
 const (
 	authorizationServerIssuer = "https://mcp.example.com"
 	resourceIdentifier        = authorizationServerIssuer + "/mcp"
-	idJAGClientID             = "https://muster.example.com/.well-known/oauth-client-id-jag.json"
+	idJAGClientID             = "https://muster.example.com/oauth/id-jag-client.json"
 	idJAGClientKeyID          = "muster-key"
 )
 

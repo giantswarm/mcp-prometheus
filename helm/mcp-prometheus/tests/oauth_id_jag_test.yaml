@@ -113,7 +113,7 @@ tests:
   - it: renders pinned client documents verbatim
     set:
       app.oauth.clientIDMetadataDocuments.preRegistered:
-        - client_id: https://muster.example.com/.well-known/oauth-client-id-jag.json
+        - client_id: https://muster.example.com/oauth/id-jag-client.json
           client_name: muster
           grant_types: ["urn:ietf:params:oauth:grant-type:jwt-bearer"]
     asserts:
@@ -121,7 +121,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS
-            value: '[{"client_id":"https://muster.example.com/.well-known/oauth-client-id-jag.json","client_name":"muster","grant_types":["urn:ietf:params:oauth:grant-type:jwt-bearer"]}]'
+            value: '[{"client_id":"https://muster.example.com/oauth/id-jag-client.json","client_name":"muster","grant_types":["urn:ietf:params:oauth:grant-type:jwt-bearer"]}]'
   - it: renders nothing while OAuth is off
     set:
       app.oauth.enabled: false
