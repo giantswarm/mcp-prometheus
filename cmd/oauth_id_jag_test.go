@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/mcp-oauth/handler"
+	"github.com/giantswarm/mcp-oauth/oauthtest"
 	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
@@ -34,7 +35,7 @@ const (
 // streamable-http server that exchanges the private Dex's ID-JAGs for access tokens for a client
 // whose Client ID Metadata Document is pinned.
 type idJAGChain struct {
-	idp       *privateIdP
+	idp       *oauthtest.IdP
 	clientKey *ecdsa.PrivateKey
 	mux       *http.ServeMux
 	caller    string
@@ -42,20 +43,11 @@ type idJAGChain struct {
 
 func newIDJAGChain(t *testing.T) *idJAGChain {
 	t.Helper()
-	idp := newPrivateIdP(t, "")
-	idp.setEnv(t, "")
+	idp := oauthtest.New(t)
+	setChainEnv(t, idp, "")
 	clientKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 
-	issuers, err := json.Marshal([]map[string]any{{
-		"issuer":                  idp.issuer,
-		"jwksURI":                 idp.issuer + "/keys",
-		"audiences":               []string{resourceIdentifier},
-		"caFile":                  idp.caFile,
-		"allowPrivateIPJWKSHosts": []string{privateIssuerHost},
-		"idPAuthorizationServer":  true,
-	}})
-	require.NoError(t, err)
 	documents, err := json.Marshal([]map[string]any{{
 		"client_id":                             idJAGClientID,
 		"client_name":                           "muster",
@@ -74,7 +66,8 @@ func newIDJAGChain(t *testing.T) *idJAGChain {
 	t.Setenv("MCP_OAUTH_ISSUER", authorizationServerIssuer)
 	t.Setenv("MCP_OAUTH_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(encryptionKey))
 	t.Setenv("OAUTH_ACCESS_TOKEN_FORMAT", "jwt")
-	t.Setenv("OAUTH_TRUSTED_ISSUERS", string(issuers))
+	t.Setenv("OAUTH_TRUSTED_ISSUERS", idp.TrustedIssuers(t, []string{resourceIdentifier},
+		map[string]any{"idPAuthorizationServer": true, "allowPrivateIPJWKSHosts": []string{oauthtest.IssuerHost}}))
 	t.Setenv("OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS", string(documents))
 
 	cfg, err := oauth.ConfigFromEnv()
@@ -95,19 +88,10 @@ func newIDJAGChain(t *testing.T) *idJAGChain {
 	return chain
 }
 
-// idJAG is an ID-JAG the private Dex issues to the pinned client for resource.
+// idJAG is an ID-JAG the IdP issues to the pinned client for resource.
 func (c *idJAGChain) idJAG(t *testing.T, resource string) string {
 	t.Helper()
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: c.idp.key},
-		(&jose.SignerOptions{}).WithHeader("kid", privateTestKID).WithType("oauth-id-jag+jwt"))
-	require.NoError(t, err)
-	now := time.Now()
-	token, err := jwt.Signed(signer).Claims(map[string]any{
-		"iss": c.idp.issuer, "sub": "sub-admin", "aud": authorizationServerIssuer, "client_id": idJAGClientID,
-		"resource": resource, "jti": rand.Text(), "iat": now.Unix(), "exp": now.Add(time.Minute).Unix(),
-	}).Claims(labAdminClaims()).Serialize()
-	require.NoError(t, err)
-	return token
+	return c.idp.IDJAG(t, authorizationServerIssuer, idJAGClientID, map[string]any{"resource": resource})
 }
 
 // requestAccessToken sends an Access Token Request with the JWT bearer grant
@@ -175,7 +159,7 @@ func TestIDJAGAccessTokenRequestThroughTheProductionChain(t *testing.T) {
 	require.Equal(t, jwt.Audience{resourceIdentifier}, claims.Audience)
 
 	require.Equal(t, http.StatusNoContent, chain.callMCP(t, accessToken))
-	require.Equal(t, labAdminClaims()["email"], chain.caller)
+	require.Equal(t, oauthtest.Email, chain.caller)
 }
 
 func TestIDJAGAccessTokenRequestRefusals(t *testing.T) {
