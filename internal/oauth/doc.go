@@ -6,7 +6,7 @@
 //
 // # Usage
 //
-//	handler, cleanup, err := oauth.NewHandler(ctx, cfg, logger)
+//	handler, cleanup, err := oauth.NewHandler(ctx, cfg, []string{"/mcp"}, logger)
 //	if err != nil { ... }
 //	defer cleanup()
 //	handler.RegisterAuthorizationServerMetadataRoutes(mux)

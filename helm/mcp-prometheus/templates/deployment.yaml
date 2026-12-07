@@ -1,4 +1,6 @@
 {{- $hasDexCA := and .Values.app.oauth.enabled .Values.app.oauth.dexCASecret.name -}}
+{{- $trustedIssuerCASources := list -}}
+{{- if .Values.app.oauth.enabled }}{{ $trustedIssuerCASources = include "mcp-prometheus.trustedIssuerCASources" . | fromJsonArray }}{{ end -}}
 {{- $oauthProvider := include "mcp-prometheus.oauthProvider" . -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -130,11 +132,16 @@ spec:
           {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-          {{- if or .Values.volumeMounts $hasDexCA }}
+          {{- if or .Values.volumeMounts $hasDexCA $trustedIssuerCASources }}
           volumeMounts:
             {{- if $hasDexCA }}
             - name: dex-ca
               mountPath: /etc/ssl/certs/dex-ca
+              readOnly: true
+            {{- end }}
+            {{- if $trustedIssuerCASources }}
+            - name: trusted-issuer-ca
+              mountPath: {{ include "mcp-prometheus.trustedIssuerCADir" . }}
               readOnly: true
             {{- end }}
             {{- with .Values.volumeMounts }}
@@ -166,6 +173,18 @@ spec:
             {{- if .Values.app.oauth.trustedAudiences }}
             - name: OAUTH_TRUSTED_AUDIENCES
               value: {{ .Values.app.oauth.trustedAudiences | join "," | quote }}
+            {{- end }}
+            {{- if ne .Values.app.oauth.accessTokenFormat "opaque" }}
+            - name: OAUTH_ACCESS_TOKEN_FORMAT
+              value: {{ .Values.app.oauth.accessTokenFormat | quote }}
+            {{- end }}
+            {{- with include "mcp-prometheus.oauthTrustedIssuers" . | fromJsonArray }}
+            - name: OAUTH_TRUSTED_ISSUERS
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- with .Values.app.oauth.clientIDMetadataDocuments.preRegistered }}
+            - name: OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS
+              value: {{ toJson . | quote }}
             {{- end }}
             {{- if .Values.app.oauth.dexCASecret.name }}
             - name: DEX_CA_FILE
@@ -206,8 +225,15 @@ spec:
             - secretRef:
                 name: {{ .Values.app.oauth.existingSecret | default (printf "%s-oauth" (include "mcp-prometheus.fullname" .)) }}
           {{- end }}
-      {{- if or .Values.volumes $hasDexCA }}
+      {{- if or .Values.volumes $hasDexCA $trustedIssuerCASources }}
       volumes:
+        {{- with $trustedIssuerCASources }}
+        - name: trusted-issuer-ca
+          projected:
+            defaultMode: 0444
+            sources:
+              {{- toYaml . | nindent 14 }}
+        {{- end }}
         {{- if $hasDexCA }}
         - name: dex-ca
           secret:

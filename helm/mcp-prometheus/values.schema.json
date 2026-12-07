@@ -18,6 +18,14 @@
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
+                        "accessTokenFormat": {
+                            "type": "string",
+                            "description": "Access token format: \"opaque\" or \"jwt\". Rendered as OAUTH_ACCESS_TOKEN_FORMAT. Exchanging ID-JAGs for access tokens (a resourceServer.trustedIssuers entry with idPAuthorizationServer) requires \"jwt\". JWT access tokens are signed with a key derived from the encryption key, so replicas that share it sign alike.",
+                            "enum": [
+                                "opaque",
+                                "jwt"
+                            ]
+                        },
                         "allowPrivateIPJWKS": {
                             "type": "boolean",
                             "description": "Deprecated, no effect: the configured issuer host may resolve to a private address without it; list any other JWKS host in allowPrivateIPJWKSHosts.",
@@ -37,6 +45,29 @@
                         },
                         "allowPublicRegistration": {
                             "type": "boolean"
+                        },
+                        "clientIDMetadataDocuments": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "preRegistered": {
+                                    "type": "array",
+                                    "description": "Documents used as configured instead of fetched, rendered as OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS, for installations that cannot reach a client's document host. Copy each from its live URL and review it; a changed list rolls the pods.",
+                                    "items": {
+                                        "type": "object",
+                                        "required": [
+                                            "client_id"
+                                        ],
+                                        "additionalProperties": true,
+                                        "properties": {
+                                            "client_id": {
+                                                "type": "string",
+                                                "minLength": 1
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         },
                         "dexCASecret": {
                             "type": "object",
@@ -82,6 +113,107 @@
                         },
                         "redirectURL": {
                             "type": "string"
+                        },
+                        "resourceServer": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "trustedIssuers": {
+                                    "type": "array",
+                                    "description": "Issuers whose JWTs this server accepts, rendered as OAUTH_TRUSTED_ISSUERS. Each entry takes issuer, jwksURI and audiences (required; the accepted aud of bearer tokens, normally the MCP endpoint URL; an ID-JAG's aud is this server's issuer and is checked apart) and optionally subjectClaim, acceptedTypHeaders, allowedClaims, allowPrivateIPJWKSHosts, openIDProvider, idPAuthorizationServer and certificateAuthority, the PEM CA of the JWKS endpoint as {secretKeyRef: {name, key}} or {configMapKeyRef: {name, key}}. idPAuthorizationServer: true lets a client such as muster exchange the issuer's Identity Assertion JWT Authorization Grants (ID-JAGs) for an access token of this server; it requires accessTokenFormat jwt. The list is a trust anchor: set it only in the release's own values.",
+                                    "items": {
+                                        "type": "object",
+                                        "required": [
+                                            "issuer",
+                                            "jwksURI",
+                                            "audiences"
+                                        ],
+                                        "additionalProperties": false,
+                                        "properties": {
+                                            "acceptedTypHeaders": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "allowPrivateIPJWKSHosts": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "allowedClaims": {
+                                                "type": "object",
+                                                "additionalProperties": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "audiences": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                },
+                                                "minItems": 1
+                                            },
+                                            "certificateAuthority": {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                    "configMapKeyRef": {
+                                                        "type": "object",
+                                                        "required": [
+                                                            "name"
+                                                        ],
+                                                        "additionalProperties": false,
+                                                        "properties": {
+                                                            "key": {
+                                                                "type": "string"
+                                                            },
+                                                            "name": {
+                                                                "type": "string",
+                                                                "minLength": 1
+                                                            }
+                                                        }
+                                                    },
+                                                    "secretKeyRef": {
+                                                        "type": "object",
+                                                        "required": [
+                                                            "name"
+                                                        ],
+                                                        "additionalProperties": false,
+                                                        "properties": {
+                                                            "key": {
+                                                                "type": "string"
+                                                            },
+                                                            "name": {
+                                                                "type": "string",
+                                                                "minLength": 1
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            "idPAuthorizationServer": {
+                                                "type": "boolean"
+                                            },
+                                            "issuer": {
+                                                "type": "string",
+                                                "minLength": 1
+                                            },
+                                            "jwksURI": {
+                                                "type": "string",
+                                                "minLength": 1
+                                            },
+                                            "openIDProvider": {
+                                                "type": "boolean"
+                                            },
+                                            "subjectClaim": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         },
                         "storage": {
                             "type": "object",

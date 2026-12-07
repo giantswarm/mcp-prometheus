@@ -30,6 +30,7 @@ The server then resolves the authenticated user's Mimir tenant IDs and enforces 
 - [OAuth 2.1 authentication](#oauth-21-authentication)
   - [Full OAuth flow](#full-oauth-flow)
   - [SSO token forwarding (trustedAudiences)](#sso-token-forwarding-trustedaudiences)
+  - [Access tokens from ID-JAGs (trustedIssuers)](#access-tokens-from-id-jags-trustedissuers)
 - [Multi-tenancy](#multi-tenancy)
   - [GrafanaOrganization mode (default)](#grafanaorganization-mode-default)
   - [Static mode](#static-mode)
@@ -124,6 +125,9 @@ All configuration is via environment variables.
 | `MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS` | — | Comma-separated hosts, other than the issuer's own, whose JWKS may resolve to a private address (see [below](#private-address-jwks-fetching)) |
 | `MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS` | `false` | Deprecated, no effect (see [below](#private-address-jwks-fetching)); logs a warning when `true` |
 | `OAUTH_TRUSTED_AUDIENCES` | — | Comma-separated client IDs trusted for SSO token forwarding |
+| `OAUTH_TRUSTED_ISSUERS` | — | JSON array of issuers whose JWTs are accepted (see [Access tokens from ID-JAGs](docs/id-jag.md)) |
+| `OAUTH_ACCESS_TOKEN_FORMAT` | `opaque` | `opaque` or `jwt`; exchanging ID-JAGs for access tokens requires `jwt` |
+| `OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS` | — | JSON array of Client ID Metadata Documents used as configured instead of fetched |
 | `OAUTH_STORAGE` | `memory` | Token storage: `memory` or `valkey` |
 | `VALKEY_URL` | — | Valkey/Redis address (required when `OAUTH_STORAGE=valkey`) |
 | `VALKEY_PASSWORD` | — | Valkey auth password |
@@ -327,6 +331,13 @@ mcp-prometheus will:
 
 Tokens **must** still originate from the configured provider's issuer. With the Google
 provider, list the platform's Google OAuth client ID (the one muster logs users in with) here.
+
+### Access tokens from ID-JAGs (trustedIssuers)
+
+A client such as muster can get an access token for this server without forwarding the
+user's token: it exchanges an Identity Assertion JWT Authorization Grant (ID-JAG) from the
+enterprise IdP for an access token at this server's token endpoint. See
+[Access tokens from ID-JAGs](docs/id-jag.md).
 
 ---
 

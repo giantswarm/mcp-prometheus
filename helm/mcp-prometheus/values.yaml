@@ -301,6 +301,39 @@ app:
     # Default: [] (only accept tokens issued directly to this server's client_id)
     trustedAudiences: []
 
+    # -- Access token format: "opaque" or "jwt". Rendered as
+    # OAUTH_ACCESS_TOKEN_FORMAT. Exchanging ID-JAGs for access tokens (a resourceServer.trustedIssuers
+    # entry with idPAuthorizationServer) requires "jwt". JWT access tokens are
+    # signed with a key derived from the encryption key, so replicas that share
+    # it sign alike.
+    accessTokenFormat: opaque  # @schema enum: [opaque, jwt]
+
+    # Trust in external issuers. Their JWTs are accepted as bearer tokens
+    # (RFC 9068 access tokens whose aud names an entry's audiences) and, for an
+    # entry with idPAuthorizationServer, as ID-JAG grants at the token endpoint.
+    resourceServer:
+      # -- Issuers whose JWTs this server accepts, rendered as
+      # OAUTH_TRUSTED_ISSUERS. Each entry takes issuer, jwksURI and audiences
+      # (required; the accepted aud of bearer tokens, normally the MCP endpoint
+      # URL; an ID-JAG's aud is this server's issuer and is checked apart) and optionally subjectClaim, acceptedTypHeaders,
+      # allowedClaims, allowPrivateIPJWKSHosts, openIDProvider,
+      # idPAuthorizationServer and certificateAuthority, the PEM CA of the JWKS
+      # endpoint as {secretKeyRef: {name, key}} or {configMapKeyRef: {name, key}}.
+      # idPAuthorizationServer: true lets a client such as muster exchange the
+      # issuer's Identity Assertion JWT Authorization Grants (ID-JAGs) for an
+      # access token of this server; it requires accessTokenFormat jwt. The list
+      # is a trust anchor: set it only in the release's own values.
+      trustedIssuers: []  # @schema item: object; itemRequired: [issuer, jwksURI, audiences]; itemProperties: {"issuer": {"type": "string", "minLength": 1}, "jwksURI": {"type": "string", "minLength": 1}, "audiences": {"type": "array", "minItems": 1, "items": {"type": "string"}}, "subjectClaim": {"type": "string"}, "acceptedTypHeaders": {"type": "array", "items": {"type": "string"}}, "allowedClaims": {"type": "object", "additionalProperties": {"type": "string"}}, "allowPrivateIPJWKSHosts": {"type": "array", "items": {"type": "string"}}, "openIDProvider": {"type": "boolean"}, "idPAuthorizationServer": {"type": "boolean"}, "certificateAuthority": {"type": "object", "additionalProperties": false, "properties": {"secretKeyRef": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1}, "key": {"type": "string"}}, "additionalProperties": false}, "configMapKeyRef": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1}, "key": {"type": "string"}}, "additionalProperties": false}}}}
+
+    # Client ID Metadata Documents: clients identified by the HTTPS URL of their
+    # metadata document. This server always accepts them.
+    clientIDMetadataDocuments:
+      # -- Documents used as configured instead of fetched, rendered as
+      # OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS, for installations
+      # that cannot reach a client's document host. Copy each from its live URL
+      # and review it; a changed list rolls the pods.
+      preRegistered: []  # @schema item: object; itemRequired: [client_id]; itemProperties: {"client_id": {"type": "string", "minLength": 1}}; itemAdditionalProperties: true
+
   # Tenancy resolution configuration (only relevant when app.oauth.enabled: true).
   tenancy:
     # Resolution mode.

@@ -163,7 +163,7 @@ func runServe(transport string, debugMode bool, enableOAuth bool,
 		if err != nil {
 			return fmt.Errorf("invalid OAuth configuration: %w", err)
 		}
-		h, cleanup, err := oauth.NewHandler(shutdownCtx, oauthCfg, logger)
+		h, cleanup, err := oauth.NewHandler(shutdownCtx, oauthCfg, oauthProtectedPaths(transport, httpEndpoint), logger)
 		if err != nil {
 			return fmt.Errorf("failed to initialise OAuth handler: %w", err)
 		}
@@ -330,6 +330,18 @@ func serveHTTPWithShutdown(ctx context.Context, addr string, handler http.Handle
 	case err := <-errCh:
 		return err
 	}
+}
+
+// oauthProtectedPaths returns the MCP endpoint paths the OAuth server
+// describes as protected resources of their own (RFC 9728), so that a token
+// for "<issuer><path>" is accepted there. With the SSE transport a client
+// presents one token at both the SSE and the message endpoint, so they stay
+// under the issuer's resource.
+func oauthProtectedPaths(transport, httpEndpoint string) []string {
+	if transport == "streamable-http" {
+		return []string{httpEndpoint}
+	}
+	return nil
 }
 
 // registerOAuthRoutes mounts all OAuth 2.1 endpoints onto mux and wraps each

@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/giantswarm/mcp-oauth/oauthconfig"
 	"github.com/giantswarm/mcp-oauth/providers/dex"
 )
 
@@ -231,27 +232,27 @@ func TestDexDiscoveryProxyChild(t *testing.T) {
 		t.Skip("requires the parent proxy fixture")
 	}
 	installDexProxyResolver(t)
-	rootCAs, err := loadRootCAs(os.Getenv("SSL_CERT_FILE"))
+	rootCAs, err := oauthconfig.LoadRootCAs(os.Getenv("SSL_CERT_FILE"))
 	require.NoError(t, err)
 	dexConfig := dexProviderConfig(Config{
 		DexIssuerURL:    os.Getenv("DEX_PROXY_TEST_ISSUER"),
 		DexClientID:     "client",
 		DexClientSecret: "secret",
 		RedirectURL:     "https://mcp-prometheus.example.com/oauth/callback",
-	}, rootCAs)
+	})
+	dexConfig.RootCAs = rootCAs
 	dexConfig.DiscoveryTimeout = 2 * time.Second
 	_, err = dex.NewProvider(dexConfig)
 	require.NoError(t, err)
 }
 
 func TestDexProviderConfigLeavesClientToMCPOAuth(t *testing.T) {
-	rootCAs := x509.NewCertPool()
 	dexConfig := dexProviderConfig(Config{
 		DexIssuerURL:    "https://" + dexProxyHostname,
 		DexClientID:     "client",
 		DexClientSecret: "secret",
 		RedirectURL:     "https://mcp-prometheus.example.com/oauth/callback",
-	}, rootCAs)
+	})
 	require.Nil(t, dexConfig.HTTPClient)
-	require.Same(t, rootCAs, dexConfig.RootCAs)
+	require.Nil(t, dexConfig.RootCAs)
 }
