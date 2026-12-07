@@ -45,6 +45,7 @@ func setIDJAGEnv(t *testing.T, accessTokenFormat string) {
 	require.NoError(t, err)
 	t.Setenv("OAUTH_TRUSTED_ISSUERS", string(issuers))
 	t.Setenv("OAUTH_ACCESS_TOKEN_FORMAT", accessTokenFormat)
+	t.Setenv("OAUTH_RESOURCE", testMCPIssuer+"/mcp")
 	t.Setenv("OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS", idJAGClientDocument(t))
 }
 
@@ -73,6 +74,8 @@ func TestConfigFromEnvReadsIDJAGSettings(t *testing.T) {
 	cfg, err := ConfigFromEnv()
 	require.NoError(t, err)
 	require.Equal(t, "jwt", cfg.AccessTokenFormat)
+	require.Equal(t, testMCPIssuer+"/mcp", cfg.Resource)
+	require.Equal(t, testMCPIssuer+"/mcp", serverConfig(cfg).ResourceIdentifier)
 	require.Len(t, cfg.TrustedIssuers, 1)
 	require.Equal(t, testIdPIssuer, cfg.TrustedIssuers[0].Issuer)
 	require.True(t, cfg.TrustedIssuers[0].IdPAuthorizationServer)

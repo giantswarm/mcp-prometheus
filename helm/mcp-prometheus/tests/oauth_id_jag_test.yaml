@@ -24,6 +24,11 @@ tests:
           content:
             name: OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS
       - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: OAUTH_RESOURCE
+      - notContains:
           path: spec.template.spec.volumes
           any: true
           content:
@@ -139,3 +144,12 @@ tests:
           any: true
           content:
             name: trusted-issuer-ca
+  - it: renders the resource identifier
+    set:
+      app.oauth.resource: https://mcp-prometheus.example.com/mcp
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_RESOURCE
+            value: https://mcp-prometheus.example.com/mcp

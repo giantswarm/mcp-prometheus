@@ -117,6 +117,11 @@ type Config struct {
 	// Grants (ID-JAGs) for an access token of this server.
 	TrustedIssuers []server.TrustedIssuer
 
+	// Resource is this server's RFC 8707 resource identifier, read from
+	// OAUTH_RESOURCE; normally the MCP endpoint URL (MCP authorization,
+	// canonical server URI). Empty uses the issuer.
+	Resource string
+
 	// AccessTokenFormat is "opaque" (default) or "jwt", read from
 	// OAUTH_ACCESS_TOKEN_FORMAT. ID-JAG redemption requires "jwt". JWT access
 	// tokens are signed with a key derived from MCP_OAUTH_ENCRYPTION_KEY, so
@@ -181,6 +186,7 @@ func ConfigFromEnv() (Config, error) {
 		TrustedAudiences:         splitList(os.Getenv("OAUTH_TRUSTED_AUDIENCES")),
 		DexCAFile:                os.Getenv("DEX_CA_FILE"),
 		AccessTokenFormat:        os.Getenv("OAUTH_ACCESS_TOKEN_FORMAT"),
+		Resource:                 os.Getenv("OAUTH_RESOURCE"),
 	}
 	if cfg.TrustedIssuers, err = oauthconfig.TrustedIssuersFromEnv(); err != nil {
 		return Config{}, err
@@ -391,6 +397,7 @@ func serverConfig(cfg Config) *server.Config {
 		EnableClientIDMetadataDocuments:        true,
 		PreRegisteredClientIDMetadataDocuments: cfg.PreRegisteredClientIDMetadataDocuments,
 		Issuer:                                 cfg.Issuer,
+		ResourceIdentifier:                     cfg.Resource,
 		AllowPublicClientRegistration:          cfg.AllowPublicRegistration,
 		AllowRefreshTokenRotation:              true,
 		AccessTokenFormat:                      server.AccessTokenFormat(cfg.AccessTokenFormat),

@@ -114,6 +114,10 @@
                         "redirectURL": {
                             "type": "string"
                         },
+                        "resource": {
+                            "type": "string",
+                            "description": "This server's resource identifier (RFC 8707), rendered as OAUTH_RESOURCE: normally the MCP endpoint URL, such as https://mcp-prometheus.example.com/mcp. Clients that bind tokens to the endpoint they call, such as muster redeeming ID-JAGs, require it. Empty uses the issuer."
+                        },
                         "resourceServer": {
                             "type": "object",
                             "additionalProperties": false,
