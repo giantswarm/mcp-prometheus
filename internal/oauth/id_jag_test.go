@@ -38,14 +38,13 @@ func setIDJAGEnv(t *testing.T, accessTokenFormat string) {
 	issuers, err := json.Marshal([]map[string]any{{
 		"issuer":                 testIdPIssuer,
 		"jwksURI":                testIdPIssuer + "/keys",
-		"audiences":              []string{testMCPIssuer},
+		"audiences":              []string{testMCPIssuer + "/mcp"},
 		"caFile":                 caFile,
 		"idPAuthorizationServer": true,
 	}})
 	require.NoError(t, err)
 	t.Setenv("OAUTH_TRUSTED_ISSUERS", string(issuers))
 	t.Setenv("OAUTH_ACCESS_TOKEN_FORMAT", accessTokenFormat)
-	t.Setenv("OAUTH_RESOURCE", testMCPIssuer+"/mcp")
 	t.Setenv("OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS", idJAGClientDocument(t))
 }
 
@@ -74,8 +73,6 @@ func TestConfigFromEnvReadsIDJAGSettings(t *testing.T) {
 	cfg, err := ConfigFromEnv()
 	require.NoError(t, err)
 	require.Equal(t, "jwt", cfg.AccessTokenFormat)
-	require.Equal(t, testMCPIssuer+"/mcp", cfg.Resource)
-	require.Equal(t, testMCPIssuer+"/mcp", serverConfig(cfg).ResourceIdentifier)
 	require.Len(t, cfg.TrustedIssuers, 1)
 	require.Equal(t, testIdPIssuer, cfg.TrustedIssuers[0].Issuer)
 	require.True(t, cfg.TrustedIssuers[0].IdPAuthorizationServer)
@@ -87,7 +84,7 @@ func TestConfigFromEnvReadsIDJAGSettings(t *testing.T) {
 func TestConfigFromEnvRefusesMalformedClientIDMetadataDocuments(t *testing.T) {
 	for name, value := range map[string]string{
 		"not JSON":      "{",
-		"unknown field": `[{"client_id":"` + testIDJAGClientID + `","unknown":true}]`,
+		"not an array":  `{"client_id":"` + testIDJAGClientID + `"}`,
 		"trailing data": `[] []`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -112,7 +109,7 @@ func TestNewHandlerAdvertisesIDJAGRedemption(t *testing.T) {
 	cfg.AccessTokenFormat = fromEnv.AccessTokenFormat
 	cfg.PreRegisteredClientIDMetadataDocuments = fromEnv.PreRegisteredClientIDMetadataDocuments
 
-	h, cleanup, err := NewHandler(t.Context(), cfg, slog.Default())
+	h, cleanup, err := NewHandler(t.Context(), cfg, nil, slog.Default())
 	require.NoError(t, err)
 	defer cleanup()
 
@@ -135,7 +132,7 @@ func TestNewHandlerIDJAGRequiresJWTAccessTokens(t *testing.T) {
 	cfg := googleConfig()
 	cfg.TrustedIssuers = fromEnv.TrustedIssuers
 
-	_, _, err = NewHandler(t.Context(), cfg, slog.Default())
+	_, _, err = NewHandler(t.Context(), cfg, nil, slog.Default())
 	require.Error(t, err)
 }
 

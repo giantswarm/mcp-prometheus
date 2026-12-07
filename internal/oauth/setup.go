@@ -117,11 +117,6 @@ type Config struct {
 	// Grants (ID-JAGs) for an access token of this server.
 	TrustedIssuers []server.TrustedIssuer
 
-	// Resource is this server's RFC 8707 resource identifier, read from
-	// OAUTH_RESOURCE; normally the MCP endpoint URL (MCP authorization,
-	// canonical server URI). Empty uses the issuer.
-	Resource string
-
 	// AccessTokenFormat is "opaque" (default) or "jwt", read from
 	// OAUTH_ACCESS_TOKEN_FORMAT. ID-JAG redemption requires "jwt". JWT access
 	// tokens are signed with a key derived from MCP_OAUTH_ENCRYPTION_KEY, so
@@ -186,7 +181,6 @@ func ConfigFromEnv() (Config, error) {
 		TrustedAudiences:         splitList(os.Getenv("OAUTH_TRUSTED_AUDIENCES")),
 		DexCAFile:                os.Getenv("DEX_CA_FILE"),
 		AccessTokenFormat:        os.Getenv("OAUTH_ACCESS_TOKEN_FORMAT"),
-		Resource:                 os.Getenv("OAUTH_RESOURCE"),
 	}
 	if cfg.TrustedIssuers, err = oauthconfig.TrustedIssuersFromEnv(); err != nil {
 		return Config{}, err
@@ -207,21 +201,19 @@ func ConfigFromEnv() (Config, error) {
 
 // clientIDMetadataDocumentsFromEnv reads
 // OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS, a JSON array of Client ID
-// Metadata Documents. The server validates each document at start.
+// Metadata Documents, as mcp-oauth's oauthconfig reads the same variable:
+// unknown fields are ignored, as in a fetched document, so a verbatim copy of
+// a live document carrying any RFC 7591 field can be pinned. The server
+// validates each document at start.
 func clientIDMetadataDocumentsFromEnv() ([]server.ClientMetadata, error) {
 	const name = "OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS"
 	raw := strings.TrimSpace(os.Getenv(name))
 	if raw == "" {
 		return nil, nil
 	}
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.DisallowUnknownFields()
 	var documents []server.ClientMetadata
-	if err := decoder.Decode(&documents); err != nil {
+	if err := json.Unmarshal([]byte(raw), &documents); err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
-	}
-	if decoder.More() {
-		return nil, fmt.Errorf("%s: trailing data after the JSON array", name)
 	}
 	return documents, nil
 }
@@ -262,9 +254,13 @@ func privateIPJWKSFromEnv() (bool, string, error) {
 }
 
 // NewHandler initialises the mcp-oauth Handler from the given Config through
-// oauthconfig.Setup. It returns the handler and a cleanup function that must
-// be called on shutdown to drain the server and close the storage backend.
-func NewHandler(ctx context.Context, cfg Config, logger *slog.Logger) (*handler.Handler, func(), error) {
+// oauthconfig.Setup. protectedPaths are the URL paths of the MCP endpoints:
+// each becomes a protected resource of its own (RFC 9728), identified by the
+// issuer plus the path, which clients such as muster name as the RFC 8707
+// resource and the ID-JAG resource claim. It returns the handler and a
+// cleanup function that must be called on shutdown to drain the server and
+// close the storage backend.
+func NewHandler(ctx context.Context, cfg Config, protectedPaths []string, logger *slog.Logger) (*handler.Handler, func(), error) {
 	if cfg.Issuer == "" {
 		return nil, nil, fmt.Errorf("oauth: MCP_OAUTH_ISSUER must be set")
 	}
@@ -278,6 +274,7 @@ func NewHandler(ctx context.Context, cfg Config, logger *slog.Logger) (*handler.
 	if err != nil {
 		return nil, nil, err
 	}
+	settings.ProtectedPaths = protectedPaths
 	runtime, cleanup, err := oauthconfig.Setup(settings)
 	if err != nil {
 		return nil, nil, fmt.Errorf("oauth: %w", err)
@@ -397,7 +394,6 @@ func serverConfig(cfg Config) *server.Config {
 		EnableClientIDMetadataDocuments:        true,
 		PreRegisteredClientIDMetadataDocuments: cfg.PreRegisteredClientIDMetadataDocuments,
 		Issuer:                                 cfg.Issuer,
-		ResourceIdentifier:                     cfg.Resource,
 		AllowPublicClientRegistration:          cfg.AllowPublicRegistration,
 		AllowRefreshTokenRotation:              true,
 		AccessTokenFormat:                      server.AccessTokenFormat(cfg.AccessTokenFormat),

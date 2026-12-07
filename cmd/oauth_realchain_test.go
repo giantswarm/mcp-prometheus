@@ -261,7 +261,7 @@ func callThroughChain(t *testing.T, bearer string) (int, string) {
 	t.Helper()
 	cfg, err := oauth.ConfigFromEnv()
 	require.NoError(t, err)
-	h, cleanup, err := oauth.NewHandler(t.Context(), cfg, slog.New(slog.DiscardHandler))
+	h, cleanup, err := oauth.NewHandler(t.Context(), cfg, oauthProtectedPaths("streamable-http", "/mcp"), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
 

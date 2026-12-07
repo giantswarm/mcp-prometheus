@@ -301,13 +301,6 @@ app:
     # Default: [] (only accept tokens issued directly to this server's client_id)
     trustedAudiences: []
 
-    # -- This server's resource identifier (RFC 8707), rendered as
-    # OAUTH_RESOURCE: normally the MCP endpoint URL, such as
-    # https://mcp-prometheus.example.com/mcp. Clients that bind tokens to the
-    # endpoint they call, such as muster redeeming ID-JAGs, require it. Empty
-    # uses the issuer.
-    resource: ""
-
     # -- Access token format: "opaque" or "jwt". Rendered as
     # OAUTH_ACCESS_TOKEN_FORMAT. Redeeming ID-JAGs (a resourceServer.trustedIssuers
     # entry with idPAuthorizationServer) requires "jwt". JWT access tokens are
@@ -315,12 +308,14 @@ app:
     # it sign alike.
     accessTokenFormat: opaque  # @schema enum: [opaque, jwt]
 
-    # The resource server role (RFC 6749 section 1.1): the tokens this server
-    # accepts besides its own.
+    # Trust in external issuers. Their JWTs are accepted as bearer tokens
+    # (RFC 9068 access tokens whose aud names an entry's audiences) and, for an
+    # entry with idPAuthorizationServer, as ID-JAG grants at the token endpoint.
     resourceServer:
       # -- Issuers whose JWTs this server accepts, rendered as
       # OAUTH_TRUSTED_ISSUERS. Each entry takes issuer, jwksURI and audiences
-      # (required) and optionally subjectClaim, acceptedTypHeaders,
+      # (required; the accepted aud of bearer tokens, normally the MCP endpoint
+      # URL; an ID-JAG's aud is this server's issuer and is checked apart) and optionally subjectClaim, acceptedTypHeaders,
       # allowedClaims, allowPrivateIPJWKSHosts, openIDProvider,
       # idPAuthorizationServer and certificateAuthority, the PEM CA of the JWKS
       # endpoint as {secretKeyRef: {name, key}} or {configMapKeyRef: {name, key}}.

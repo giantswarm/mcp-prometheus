@@ -24,11 +24,6 @@ tests:
           content:
             name: OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS
       - notContains:
-          path: spec.template.spec.containers[0].env
-          any: true
-          content:
-            name: OAUTH_RESOURCE
-      - notContains:
           path: spec.template.spec.volumes
           any: true
           content:
@@ -40,7 +35,7 @@ tests:
         - issuer: https://dex.example.com
           jwksURI: https://dex.example.com/keys
           audiences:
-            - https://mcp-prometheus.example.com
+            - https://mcp-prometheus.example.com/mcp
           idPAuthorizationServer: true
           certificateAuthority:
             secretKeyRef:
@@ -56,7 +51,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: OAUTH_TRUSTED_ISSUERS
-            value: '[{"audiences":["https://mcp-prometheus.example.com"],"caFile":"/etc/ssl/certs/trusted-issuers/trusted-issuer-0-ca.crt","idPAuthorizationServer":true,"issuer":"https://dex.example.com","jwksURI":"https://dex.example.com/keys"}]'
+            value: '[{"audiences":["https://mcp-prometheus.example.com/mcp"],"caFile":"/etc/ssl/certs/trusted-issuers/trusted-issuer-0-ca.crt","idPAuthorizationServer":true,"issuer":"https://dex.example.com","jwksURI":"https://dex.example.com/keys"}]'
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content:
@@ -144,12 +139,3 @@ tests:
           any: true
           content:
             name: trusted-issuer-ca
-  - it: renders the resource identifier
-    set:
-      app.oauth.resource: https://mcp-prometheus.example.com/mcp
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: OAUTH_RESOURCE
-            value: https://mcp-prometheus.example.com/mcp

@@ -155,7 +155,7 @@ func TestNewHandlerUnknownProvider(t *testing.T) {
 		RedirectURL: testRedirectURL,
 		Provider:    "okta",
 	}
-	_, _, err := NewHandler(t.Context(), cfg, slog.Default())
+	_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
 	if err == nil {
 		t.Fatal("expected error for unknown provider")
 	}
@@ -171,7 +171,7 @@ func TestNewHandlerGoogleMissingClientID(t *testing.T) {
 		Provider:           ProviderGoogle,
 		GoogleClientSecret: testSecret,
 	}
-	_, _, err := NewHandler(t.Context(), cfg, slog.Default())
+	_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
 	if err == nil {
 		t.Fatal("expected error when GOOGLE_CLIENT_ID is empty")
 	}
@@ -187,7 +187,7 @@ func TestNewHandlerGoogleMissingClientSecret(t *testing.T) {
 		Provider:       ProviderGoogle,
 		GoogleClientID: testGoogleClientID,
 	}
-	_, _, err := NewHandler(t.Context(), cfg, slog.Default())
+	_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
 	if err == nil {
 		t.Fatal("expected error when GOOGLE_CLIENT_SECRET is empty")
 	}
@@ -210,7 +210,7 @@ func TestNewHandlerGoogleProvider(t *testing.T) {
 		DexCAFile:          filepath.Join(t.TempDir(), "absent.crt"),
 		AllowPrivateIPJWKS: true,
 	}
-	h, cleanup, err := NewHandler(t.Context(), cfg, slog.Default())
+	h, cleanup, err := NewHandler(t.Context(), cfg, nil, slog.Default())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestNewHandlerMissingIssuer(t *testing.T) {
 		DexClientSecret: testSecret,
 		RedirectURL:     "https://app.example.com/callback",
 	}
-	_, _, err := NewHandler(t.Context(), cfg, slog.Default())
+	_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
 	if err == nil {
 		t.Error("expected error when Issuer is empty")
 	}
@@ -240,7 +240,7 @@ func TestNewHandlerMissingDexIssuer(t *testing.T) {
 		DexClientSecret: testSecret,
 		RedirectURL:     "https://app.example.com/callback",
 	}
-	_, _, err := NewHandler(t.Context(), cfg, slog.Default())
+	_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
 	if err == nil {
 		t.Error("expected error when DexIssuerURL is empty")
 	}
@@ -254,7 +254,7 @@ func TestNewHandlerMissingRedirectURL(t *testing.T) {
 		DexClientSecret: testSecret,
 		// RedirectURL intentionally missing
 	}
-	_, _, err := NewHandler(t.Context(), cfg, slog.Default())
+	_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
 	if err == nil {
 		t.Error("expected error when RedirectURL is empty")
 	}
@@ -281,7 +281,7 @@ func TestNewHandlerValkeyRequiresEncryptionKey(t *testing.T) {
 	cfg := googleConfig()
 	cfg.StorageType = storageTypeValkey
 	cfg.ValkeyURL = "127.0.0.1:1"
-	_, _, err := NewHandler(t.Context(), cfg, slog.Default())
+	_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
 	require.ErrorContains(t, err, "MCP_OAUTH_ENCRYPTION_KEY")
 }
 
@@ -301,7 +301,7 @@ func googleConfig() Config {
 func TestNewHandlerMemoryStore(t *testing.T) {
 	cfg := googleConfig()
 	cfg.AllowPublicRegistration = true
-	h, cleanup, err := NewHandler(t.Context(), cfg, slog.Default())
+	h, cleanup, err := NewHandler(t.Context(), cfg, nil, slog.Default())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestNewHandlerEncryptionKey(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := googleConfig()
 			cfg.EncryptionKey = tt.encoded
-			h, cleanup, err := NewHandler(t.Context(), cfg, slog.Default())
+			h, cleanup, err := NewHandler(t.Context(), cfg, nil, slog.Default())
 			require.NoError(t, err)
 			defer cleanup()
 			require.NotNil(t, h)
@@ -351,7 +351,7 @@ func TestNewHandlerInvalidEncryptionKey(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := googleConfig()
 			cfg.EncryptionKey = tt.key
-			_, _, err := NewHandler(t.Context(), cfg, slog.Default())
+			_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
 			require.ErrorContains(t, err, "openssl rand -base64 32")
 		})
 	}
@@ -433,7 +433,7 @@ func TestNewHandlerUnreadableDexCAFile(t *testing.T) {
 		RedirectURL:     testMCPIssuer + "/oauth/callback",
 		DexCAFile:       filepath.Join(t.TempDir(), "absent.crt"),
 	}
-	if _, _, err := NewHandler(t.Context(), cfg, slog.Default()); err == nil {
+	if _, _, err := NewHandler(t.Context(), cfg, nil, slog.Default()); err == nil {
 		t.Error("expected error for unreadable DEX_CA_FILE")
 	}
 }
