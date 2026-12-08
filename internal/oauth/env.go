@@ -27,13 +27,18 @@ const (
 
 // deprecatedName is an mcp-prometheus variable that an mcp-oauth OAUTH_*
 // variable replaces. Normalize, when set, converts a non-empty value of the
-// deprecated variable to the replacement's syntax. Secret marks a replacement
-// that mcp-oauth also reads from a <Replacement>_FILE path.
+// deprecated variable to the replacement's syntax.
 type deprecatedName struct {
 	Name        string
 	Replacement string
 	Normalize   func(string) string
-	Secret      bool
+}
+
+// deprecatedUse is a deprecated name set in the environment. Ignored marks
+// one whose replacement is also set, which wins.
+type deprecatedUse struct {
+	deprecatedName
+	Ignored bool
 }
 
 // deprecatedNames lists the deprecated names except those of the callback
@@ -41,25 +46,24 @@ type deprecatedName struct {
 var deprecatedNames = []deprecatedName{
 	{Name: "MCP_OAUTH_ISSUER", Replacement: "OAUTH_ISSUER"},
 	{Name: "MCP_OAUTH_PROVIDER", Replacement: envProvider, Normalize: normalizeProvider},
-	{Name: "MCP_OAUTH_ENCRYPTION_KEY", Replacement: "OAUTH_ENCRYPTION_KEY", Secret: true},
+	{Name: "MCP_OAUTH_ENCRYPTION_KEY", Replacement: "OAUTH_ENCRYPTION_KEY"},
 	{Name: "MCP_OAUTH_ALLOW_PUBLIC_REGISTRATION", Replacement: "OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION", Normalize: normalizeTrue},
 	{Name: "MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS", Replacement: "OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS"},
 	{Name: "OAUTH_STORAGE", Replacement: "OAUTH_STORAGE_BACKEND", Normalize: normalizeStorage},
 	{Name: "VALKEY_URL", Replacement: "OAUTH_VALKEY_ADDR"},
-	{Name: "VALKEY_PASSWORD", Replacement: "OAUTH_VALKEY_PASSWORD", Secret: true},
+	{Name: "VALKEY_PASSWORD", Replacement: "OAUTH_VALKEY_PASSWORD"},
 	{Name: "VALKEY_TLS_ENABLED", Replacement: "OAUTH_VALKEY_TLS", Normalize: normalizeTrue},
 	{Name: "VALKEY_KEY_PREFIX", Replacement: "OAUTH_VALKEY_KEY_PREFIX"},
 	{Name: "DEX_ISSUER_URL", Replacement: "OAUTH_DEX_ISSUER_URL"},
 	{Name: "DEX_CLIENT_ID", Replacement: "OAUTH_DEX_CLIENT_ID"},
-	{Name: "DEX_CLIENT_SECRET", Replacement: "OAUTH_DEX_CLIENT_SECRET", Secret: true},
+	{Name: "DEX_CLIENT_SECRET", Replacement: "OAUTH_DEX_CLIENT_SECRET"},
 	{Name: "DEX_CA_FILE", Replacement: envDexCAFile},
 	{Name: "GOOGLE_CLIENT_ID", Replacement: "OAUTH_GOOGLE_CLIENT_ID"},
-	{Name: "GOOGLE_CLIENT_SECRET", Replacement: "OAUTH_GOOGLE_CLIENT_SECRET", Secret: true},
+	{Name: "GOOGLE_CLIENT_SECRET", Replacement: "OAUTH_GOOGLE_CLIENT_SECRET"},
 }
 
 // envRedirect and envDexRedirectLegacy are deprecated names of the callback
-// URL of either provider. envDexRedirectLegacy applies only while no other
-// callback URL variable is set.
+// URL of either provider; envRedirect wins when both are set.
 const (
 	envRedirect          = "OAUTH_REDIRECT_URL"
 	envDexRedirectLegacy = "DEX_REDIRECT_URL"
@@ -87,73 +91,55 @@ func normalizeStorage(value string) string {
 // oauthconfig.SettingsFromEnv reads the environment: the value of each
 // deprecated name under its replacement, then mcp-prometheus's defaults (the
 // dex provider and Client ID Metadata Documents on). An empty variable counts
-// as unset. It refuses a deprecated name whose replacement is set to another
-// value. The second result lists the deprecated names in use.
-func oauthEnvironment(getenv func(string) string) (map[string]string, []deprecatedName, error) {
+// as unset; a replacement set directly or through its _FILE variant wins over
+// its deprecated name. The second result lists the deprecated names in use.
+func oauthEnvironment(getenv func(string) string) (map[string]string, []deprecatedUse) {
 	set := map[string]string{}
-	var used []deprecatedName
-	value := func(name string) string {
-		return cmp.Or(set[name], getenv(name))
+	var used []deprecatedUse
+	present := func(name string) bool {
+		return set[name] != "" || getenv(name) != "" || getenv(name+"_FILE") != ""
 	}
-	apply := func(deprecated deprecatedName) error {
+	apply := func(deprecated deprecatedName) {
 		old := getenv(deprecated.Name)
-		if old != "" && deprecated.Normalize != nil {
+		if old == "" {
+			return
+		}
+		if deprecated.Normalize != nil {
 			old = deprecated.Normalize(old)
 		}
-		if old == "" {
-			return nil
-		}
-		used = append(used, deprecated)
-		if deprecated.Secret && getenv(deprecated.Replacement+"_FILE") != "" {
-			return fmt.Errorf("%s cannot be combined with %s_FILE; set only %s_FILE",
-				deprecated.Name, deprecated.Replacement, deprecated.Replacement)
-		}
-		switch current := value(deprecated.Replacement); current {
-		case "":
+		ignored := present(deprecated.Replacement)
+		used = append(used, deprecatedUse{deprecatedName: deprecated, Ignored: ignored})
+		if !ignored {
 			set[deprecated.Replacement] = old
-		case old:
-		default:
-			return fmt.Errorf("%s and its deprecated name %s are set to different values; set only %s",
-				deprecated.Replacement, deprecated.Name, deprecated.Replacement)
 		}
-		return nil
 	}
 
 	for _, deprecated := range deprecatedNames {
-		if err := apply(deprecated); err != nil {
-			return nil, nil, err
-		}
+		apply(deprecated)
 	}
 	// mcp-oauth refuses OAUTH_PROVIDER when the authorization server is off.
 	authorizationServer, err := strconv.ParseBool(cmp.Or(getenv("OAUTH_ENABLE_AUTHORIZATION_SERVER"), envTrue))
 	if err != nil {
 		authorizationServer = true
 	}
-	if authorizationServer && value(envProvider) == "" {
+	if authorizationServer && !present(envProvider) {
 		set[envProvider] = providerDex
 	}
 	redirect := ""
-	switch value(envProvider) {
+	switch cmp.Or(set[envProvider], getenv(envProvider)) {
 	case providerDex:
 		redirect = envDexRedirect
 	case providerGoogle:
 		redirect = envGoogleRedirect
 	}
-	switch {
-	case redirect == "":
-	case getenv(envRedirect) != "":
-		if err := apply(deprecatedName{Name: envRedirect, Replacement: redirect}); err != nil {
-			return nil, nil, err
-		}
-	case getenv(envDexRedirectLegacy) != "" && value(redirect) == "":
-		if err := apply(deprecatedName{Name: envDexRedirectLegacy, Replacement: redirect}); err != nil {
-			return nil, nil, err
-		}
+	if redirect != "" {
+		apply(deprecatedName{Name: envRedirect, Replacement: redirect})
+		apply(deprecatedName{Name: envDexRedirectLegacy, Replacement: redirect})
 	}
 	if getenv(envClientIDMetadataDocuments) == "" {
 		set[envClientIDMetadataDocuments] = envTrue
 	}
-	return set, used, nil
+	return set, used
 }
 
 // SettingsFromEnv reads the OAuth settings with oauthconfig.SettingsFromEnv
@@ -165,13 +151,13 @@ func SettingsFromEnv(logger *slog.Logger) (oauthconfig.Settings, error) {
 	if err != nil {
 		return oauthconfig.Settings{}, err
 	}
-	set, deprecated, err := oauthEnvironment(os.Getenv)
-	if err != nil {
-		return oauthconfig.Settings{}, err
-	}
-	for _, name := range deprecated {
-		logger.Warn("DEPRECATED: "+name.Name+" is read as "+name.Replacement+"; set "+name.Replacement+" instead",
-			"env_var", name.Name, "replacement", name.Replacement)
+	set, deprecated := oauthEnvironment(os.Getenv)
+	for _, use := range deprecated {
+		message := "DEPRECATED: " + use.Name + " is read as " + use.Replacement + "; set " + use.Replacement + " instead"
+		if use.Ignored {
+			message = "DEPRECATED: " + use.Name + " is ignored because " + use.Replacement + " is set; remove " + use.Name
+		}
+		logger.Warn(message, "env_var", use.Name, "replacement", use.Replacement)
 	}
 	caFile := cmp.Or(set[envDexCAFile], os.Getenv(envDexCAFile))
 	settings, err := settingsWithEnvironment(set)

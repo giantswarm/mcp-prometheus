@@ -89,7 +89,7 @@ func TestForwardedTokenThroughTheProductionChain(t *testing.T) {
 
 // TestJWKSOnAnotherPrivateHost pins the split-host case: a jwks_uri on a host
 // other than the issuer's that resolves privately is refused until that host
-// is listed in MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS.
+// is listed in OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS.
 func TestJWKSOnAnotherPrivateHost(t *testing.T) {
 	idp := oauthtest.New(t, oauthtest.WithJWKSOnKeysHost())
 	token := idp.IDToken(t, []string{oauthtest.ClientID}, nil)

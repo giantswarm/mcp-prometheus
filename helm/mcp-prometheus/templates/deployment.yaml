@@ -208,9 +208,6 @@ spec:
                 secretKeyRef:
                   name: {{ . | quote }}
                   key: {{ $.Values.app.oauth.storage.valkey.secretKeyPassword | default "valkey-password" | quote }}
-            {{- /* Empties a VALKEY_PASSWORD key of app.oauth.existingSecret, which the server would otherwise read as a conflicting OAUTH_VALKEY_PASSWORD. */}}
-            - name: VALKEY_PASSWORD
-              value: ""
             {{- end }}
             {{- end }}
             {{- end }}

@@ -220,7 +220,7 @@ app:
     #   OAUTH_ENCRYPTION_KEY, and optionally OAUTH_VALKEY_PASSWORD.
     # The deprecated keys DEX_CLIENT_SECRET, GOOGLE_CLIENT_SECRET,
     # MCP_OAUTH_ENCRYPTION_KEY and VALKEY_PASSWORD are still read, with a
-    # warning; a key set under both names must hold the same value.
+    # warning; a key set under both names is read under its new name.
     # The server reads the Secret at start and never again; see
     # existingSecretChecksum for how a rotation reaches it.
     existingSecret: ""

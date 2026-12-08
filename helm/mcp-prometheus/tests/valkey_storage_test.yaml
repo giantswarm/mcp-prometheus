@@ -78,13 +78,6 @@ tests:
               secretKeyRef:
                 name: mcp-prometheus-valkey-auth
                 key: default
-      # Takes precedence over a deprecated VALKEY_PASSWORD key of
-      # app.oauth.existingSecret.
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: VALKEY_PASSWORD
-            value: ""
 
   - it: requires the Valkey address
     set:

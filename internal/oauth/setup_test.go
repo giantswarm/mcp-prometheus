@@ -23,9 +23,10 @@ const (
 	testGoogleClientID = "1234.apps.googleusercontent.com"
 	testJWKSHost       = "keys.internal.example"
 
-	envFalse              = "false"
-	envDexClientID        = "OAUTH_DEX_CLIENT_ID"
-	deprecatedDexClientID = "DEX_CLIENT_ID"
+	envFalse                  = "false"
+	envDexClientID            = "OAUTH_DEX_CLIENT_ID"
+	deprecatedDexClientID     = "DEX_CLIENT_ID"
+	deprecatedDexClientSecret = "DEX_CLIENT_SECRET" //nolint:gosec // G101: a variable name, not a credential
 )
 
 var discardLogger = slog.New(slog.DiscardHandler)
@@ -123,7 +124,7 @@ func TestSettingsFromEnvDeprecatedNames(t *testing.T) {
 	t.Setenv("VALKEY_KEY_PREFIX", "myapp:")
 	t.Setenv("DEX_ISSUER_URL", testDexIssuer)
 	t.Setenv(deprecatedDexClientID, "mcp-prometheus")
-	t.Setenv("DEX_CLIENT_SECRET", "dexsecret")
+	t.Setenv(deprecatedDexClientSecret, "dexsecret")
 	t.Setenv(envDexRedirectLegacy, "https://app.example.com/oauth/callback")
 
 	var logs bytes.Buffer
@@ -172,12 +173,15 @@ func TestSettingsFromEnvDeprecatedGoogleNames(t *testing.T) {
 	require.Equal(t, testRedirectURL, settings.Google.RedirectURL, "OAUTH_REDIRECT_URL wins over DEX_REDIRECT_URL")
 }
 
-func TestSettingsFromEnvRefusesConflictingNames(t *testing.T) {
+func TestSettingsFromEnvReplacementWins(t *testing.T) {
 	setGoogleEnv(t)
 	t.Setenv("GOOGLE_CLIENT_ID", "other.apps.googleusercontent.com")
 
-	_, err := SettingsFromEnv(discardLogger)
-	require.ErrorContains(t, err, "OAUTH_GOOGLE_CLIENT_ID and its deprecated name GOOGLE_CLIENT_ID are set to different values")
+	var logs bytes.Buffer
+	settings, err := SettingsFromEnv(slog.New(slog.NewTextHandler(&logs, nil)))
+	require.NoError(t, err)
+	require.Equal(t, testGoogleClientID, settings.Google.ClientID)
+	require.Contains(t, logs.String(), "DEPRECATED: GOOGLE_CLIENT_ID is ignored because OAUTH_GOOGLE_CLIENT_ID is set; remove GOOGLE_CLIENT_ID")
 }
 
 func TestSettingsFromEnvRefusesGitHub(t *testing.T) {
@@ -232,11 +236,11 @@ func TestSettingsFromEnvUnreadableDexCAFile(t *testing.T) {
 
 func TestOAuthEnvironment(t *testing.T) {
 	tests := []struct {
-		name      string
-		env       map[string]string
-		want      map[string]string
-		wantUsed  []string
-		wantError string
+		name        string
+		env         map[string]string
+		want        map[string]string
+		wantUsed    []string
+		wantIgnored []string
 	}{
 		{
 			name: "defaults",
@@ -254,20 +258,18 @@ func TestOAuthEnvironment(t *testing.T) {
 			wantUsed: []string{deprecatedDexClientID},
 		},
 		{
-			name:     "deprecated name equal to its replacement",
-			env:      map[string]string{deprecatedDexClientID: "id", envDexClientID: "id", envProvider: providerDex},
-			want:     map[string]string{envClientIDMetadataDocuments: envTrue},
-			wantUsed: []string{deprecatedDexClientID},
+			name:        "replacement wins over a deprecated name",
+			env:         map[string]string{deprecatedDexClientID: "old", envDexClientID: "new", envProvider: providerDex},
+			want:        map[string]string{envClientIDMetadataDocuments: envTrue},
+			wantUsed:    []string{deprecatedDexClientID},
+			wantIgnored: []string{deprecatedDexClientID},
 		},
 		{
-			name:      "deprecated name differing from its replacement",
-			env:       map[string]string{deprecatedDexClientID: "old", envDexClientID: "new"},
-			wantError: "OAUTH_DEX_CLIENT_ID and its deprecated name DEX_CLIENT_ID are set to different values; set only OAUTH_DEX_CLIENT_ID",
-		},
-		{
-			name:      "deprecated secret with the replacement's file",
-			env:       map[string]string{"DEX_CLIENT_SECRET": "old", "OAUTH_DEX_CLIENT_SECRET_FILE": "/secret"},
-			wantError: "DEX_CLIENT_SECRET cannot be combined with OAUTH_DEX_CLIENT_SECRET_FILE",
+			name:        "replacement's file wins over a deprecated secret",
+			env:         map[string]string{deprecatedDexClientSecret: "old", "OAUTH_DEX_CLIENT_SECRET_FILE": "/secret", envProvider: providerDex},
+			want:        map[string]string{envClientIDMetadataDocuments: envTrue},
+			wantUsed:    []string{deprecatedDexClientSecret},
+			wantIgnored: []string{deprecatedDexClientSecret},
 		},
 		{
 			name:     "provider is normalised",
@@ -282,14 +284,18 @@ func TestOAuthEnvironment(t *testing.T) {
 			wantUsed: []string{envDexRedirectLegacy},
 		},
 		{
-			name:      "OAUTH_REDIRECT_URL differing from the provider's",
-			env:       map[string]string{envRedirect: testRedirectURL, "OAUTH_DEX_REDIRECT_URL": "https://other.example.com/oauth/callback"},
-			wantError: "OAUTH_DEX_REDIRECT_URL and its deprecated name OAUTH_REDIRECT_URL",
+			name:        "the provider's callback URL wins over OAUTH_REDIRECT_URL",
+			env:         map[string]string{envRedirect: "https://other.example.com/oauth/callback", "OAUTH_DEX_REDIRECT_URL": testRedirectURL},
+			want:        map[string]string{envProvider: providerDex, envClientIDMetadataDocuments: envTrue},
+			wantUsed:    []string{envRedirect},
+			wantIgnored: []string{envRedirect},
 		},
 		{
-			name: "DEX_REDIRECT_URL is ignored while another callback URL is set",
-			env:  map[string]string{envProvider: providerDex, "OAUTH_DEX_REDIRECT_URL": testRedirectURL, envDexRedirectLegacy: "https://legacy.example.com/oauth/callback"},
-			want: map[string]string{envClientIDMetadataDocuments: envTrue},
+			name:        "OAUTH_REDIRECT_URL wins over DEX_REDIRECT_URL",
+			env:         map[string]string{envProvider: providerDex, envRedirect: testRedirectURL, envDexRedirectLegacy: "https://legacy.example.com/oauth/callback"},
+			want:        map[string]string{"OAUTH_DEX_REDIRECT_URL": testRedirectURL, envClientIDMetadataDocuments: envTrue},
+			wantUsed:    []string{envRedirect, envDexRedirectLegacy},
+			wantIgnored: []string{envDexRedirectLegacy},
 		},
 		{
 			name: "booleans and storage keep their earlier parsing",
@@ -308,18 +314,17 @@ func TestOAuthEnvironment(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			set, used, err := oauthEnvironment(func(name string) string { return testCase.env[name] })
-			if testCase.wantError != "" {
-				require.ErrorContains(t, err, testCase.wantError)
-				return
-			}
-			require.NoError(t, err)
+			set, used := oauthEnvironment(func(name string) string { return testCase.env[name] })
 			require.Equal(t, testCase.want, set)
-			var usedNames []string
-			for _, name := range used {
-				usedNames = append(usedNames, name.Name)
+			var usedNames, ignoredNames []string
+			for _, use := range used {
+				usedNames = append(usedNames, use.Name)
+				if use.Ignored {
+					ignoredNames = append(ignoredNames, use.Name)
+				}
 			}
 			require.Equal(t, testCase.wantUsed, usedNames)
+			require.Equal(t, testCase.wantIgnored, ignoredNames)
 		})
 	}
 }

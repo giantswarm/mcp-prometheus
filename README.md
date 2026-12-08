@@ -122,6 +122,7 @@ variable plus `_FILE`. The ones mcp-prometheus uses:
 | Variable | Default | Description |
 |---|---|---|
 | `OAUTH_ISSUER` | **required** | Public base URL of this server (e.g. `https://mcp.example.com`) |
+| `OAUTH_ALLOW_INSECURE_HTTP` | `false` | Accept an `http://` issuer other than a loopback address (dev only); without it such an issuer fails startup |
 | `OAUTH_ENCRYPTION_KEY` | — | 32-byte AES-256-GCM key for token encryption, base64 (`openssl rand -base64 32`) or hex (`openssl rand -hex 32`) |
 | `OAUTH_PROVIDER` | `dex` | Identity provider: `dex` or `google` (see the provider tables below) |
 | `OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION` | `false` | Allow unauthenticated dynamic client registration (dev/MCP Inspector only) |
@@ -164,8 +165,8 @@ Google ID tokens carry no `groups` claim: pair this provider with
 ### Deprecated OAuth variable names
 
 Earlier releases read the names below. They are still read, and each one in use logs a
-deprecation warning naming its replacement. Setting a deprecated name and its replacement to
-different values fails startup.
+deprecation warning naming its replacement. When a replacement is also set, directly or through
+its `_FILE` variant, the replacement wins and the warning says the deprecated name is ignored.
 
 | Deprecated | Replacement |
 |---|---|
