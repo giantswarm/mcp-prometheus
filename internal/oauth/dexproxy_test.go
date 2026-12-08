@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/giantswarm/mcp-oauth/oauthconfig"
 	"github.com/giantswarm/mcp-oauth/providers/dex"
 )
 
@@ -167,6 +168,7 @@ func dexProxyEnvironment() []string {
 		name, _, _ := strings.Cut(entry, "=")
 		if strings.HasSuffix(strings.ToUpper(name), "_PROXY") ||
 			strings.HasPrefix(name, "OAUTH_") || strings.HasPrefix(name, "MCP_OAUTH_") ||
+			strings.HasPrefix(name, "DEX_") || strings.HasPrefix(name, "GOOGLE_") || strings.HasPrefix(name, "VALKEY_") ||
 			strings.HasPrefix(name, "SSL_CERT_") {
 			continue
 		}
@@ -231,27 +233,32 @@ func TestDexDiscoveryProxyChild(t *testing.T) {
 		t.Skip("requires the parent proxy fixture")
 	}
 	installDexProxyResolver(t)
-	rootCAs, err := loadRootCAs(os.Getenv("SSL_CERT_FILE"))
+	rootCAs, err := oauthconfig.LoadRootCAs(os.Getenv("SSL_CERT_FILE"))
 	require.NoError(t, err)
-	dexConfig := dexProviderConfig(Config{
-		DexIssuerURL:    os.Getenv("DEX_PROXY_TEST_ISSUER"),
-		DexClientID:     "client",
-		DexClientSecret: "secret",
-		RedirectURL:     "https://mcp-prometheus.example.com/oauth/callback",
-	}, rootCAs)
+	dexConfig := dexSettingsFromEnv(t, os.Getenv("DEX_PROXY_TEST_ISSUER"))
+	dexConfig.RootCAs = rootCAs
 	dexConfig.DiscoveryTimeout = 2 * time.Second
-	_, err = dex.NewProvider(dexConfig)
+	_, err = dex.NewProvider(&dexConfig)
 	require.NoError(t, err)
 }
 
+// dexSettingsFromEnv returns the Dex provider configuration SettingsFromEnv
+// reads for issuer.
+func dexSettingsFromEnv(t *testing.T, issuer string) dex.Config {
+	t.Helper()
+	clearOAuthEnv(t)
+	t.Setenv("OAUTH_ISSUER", "https://mcp-prometheus.example.com")
+	t.Setenv("OAUTH_DEX_ISSUER_URL", issuer)
+	t.Setenv("OAUTH_DEX_CLIENT_ID", "client")
+	t.Setenv("OAUTH_DEX_CLIENT_SECRET", "secret")
+	settings, err := SettingsFromEnv(discardLogger)
+	require.NoError(t, err)
+	require.NotNil(t, settings.Dex)
+	return *settings.Dex
+}
+
 func TestDexProviderConfigLeavesClientToMCPOAuth(t *testing.T) {
-	rootCAs := x509.NewCertPool()
-	dexConfig := dexProviderConfig(Config{
-		DexIssuerURL:    "https://" + dexProxyHostname,
-		DexClientID:     "client",
-		DexClientSecret: "secret",
-		RedirectURL:     "https://mcp-prometheus.example.com/oauth/callback",
-	}, rootCAs)
+	dexConfig := dexSettingsFromEnv(t, "https://"+dexProxyHostname)
 	require.Nil(t, dexConfig.HTTPClient)
-	require.Same(t, rootCAs, dexConfig.RootCAs)
+	require.Nil(t, dexConfig.RootCAs)
 }

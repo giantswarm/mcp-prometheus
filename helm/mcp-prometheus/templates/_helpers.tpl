@@ -100,13 +100,13 @@ annotation, so the server rolls when one of them changes.
 */}}
 {{- define "mcp-prometheus.oauthSecretData" -}}
 {{- if eq (include "mcp-prometheus.oauthProvider" .) "google" -}}
-GOOGLE_CLIENT_SECRET: {{ .Values.app.oauth.googleClientSecret | b64enc | quote }}
+OAUTH_GOOGLE_CLIENT_SECRET: {{ .Values.app.oauth.googleClientSecret | b64enc | quote }}
 {{- else -}}
-DEX_CLIENT_SECRET: {{ .Values.app.oauth.dexClientSecret | b64enc | quote }}
+OAUTH_DEX_CLIENT_SECRET: {{ .Values.app.oauth.dexClientSecret | b64enc | quote }}
 {{- end }}
-MCP_OAUTH_ENCRYPTION_KEY: {{ .Values.app.oauth.encryptionKey | b64enc | quote }}
+OAUTH_ENCRYPTION_KEY: {{ .Values.app.oauth.encryptionKey | b64enc | quote }}
 {{- if .Values.app.oauth.storage.valkey.password }}
-VALKEY_PASSWORD: {{ .Values.app.oauth.storage.valkey.password | b64enc | quote }}
+OAUTH_VALKEY_PASSWORD: {{ .Values.app.oauth.storage.valkey.password | b64enc | quote }}
 {{- end }}
 {{- end }}
 
@@ -141,4 +141,49 @@ Empty when there is nothing to annotate.
 {{- with $annotations -}}
 {{- toYaml . -}}
 {{- end -}}
+{{- end }}
+
+{{/*
+The directory the trusted issuers' CA certificates are mounted at.
+*/}}
+{{- define "mcp-prometheus.trustedIssuerCADir" -}}
+/etc/ssl/certs/trusted-issuers
+{{- end }}
+
+{{/*
+app.oauth.resourceServer.trustedIssuers as the JSON array OAUTH_TRUSTED_ISSUERS
+holds: each entry's certificateAuthority becomes the caFile it is mounted at.
+An ID-JAG issuer requires JWT access tokens.
+*/}}
+{{- define "mcp-prometheus.oauthTrustedIssuers" -}}
+{{- $issuers := list -}}
+{{- range $i, $entry := .Values.app.oauth.resourceServer.trustedIssuers -}}
+{{- $issuer := omit $entry "certificateAuthority" -}}
+{{- if $entry.certificateAuthority -}}
+{{- $_ := set $issuer "caFile" (printf "%s/trusted-issuer-%d-ca.crt" (include "mcp-prometheus.trustedIssuerCADir" $) $i) -}}
+{{- end -}}
+{{- if and $entry.idPAuthorizationServer (ne $.Values.app.oauth.accessTokenFormat "jwt") -}}
+{{- fail (printf "app.oauth.resourceServer.trustedIssuers[%d].idPAuthorizationServer requires app.oauth.accessTokenFormat jwt" $i) -}}
+{{- end -}}
+{{- $issuers = append $issuers $issuer -}}
+{{- end -}}
+{{- toJson $issuers -}}
+{{- end }}
+
+{{/*
+The projected volume sources of the trusted issuers' CA certificates, as JSON.
+*/}}
+{{- define "mcp-prometheus.trustedIssuerCASources" -}}
+{{- $sources := list -}}
+{{- range $i, $entry := .Values.app.oauth.resourceServer.trustedIssuers -}}
+{{- with $entry.certificateAuthority -}}
+{{- $path := printf "trusted-issuer-%d-ca.crt" $i -}}
+{{- if .secretKeyRef -}}
+{{- $sources = append $sources (dict "secret" (dict "name" .secretKeyRef.name "items" (list (dict "key" (.secretKeyRef.key | default "ca.crt") "path" $path)))) -}}
+{{- else -}}
+{{- $sources = append $sources (dict "configMap" (dict "name" (required (printf "app.oauth.resourceServer.trustedIssuers[%d].certificateAuthority needs secretKeyRef or configMapKeyRef" $i) (dig "configMapKeyRef" "name" "" .)) "items" (list (dict "key" (dig "configMapKeyRef" "key" "" . | default "ca.crt") "path" $path)))) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $sources -}}
 {{- end }}
