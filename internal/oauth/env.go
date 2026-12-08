@@ -88,11 +88,17 @@ func normalizeStorage(value string) string {
 }
 
 // oauthEnvironment returns the OAUTH_* variables that oauthconfig.SettingsFromLookup
-// reads before the environment: the value of each deprecated name under its
-// replacement, then mcp-prometheus's defaults (the dex provider and Client ID
-// Metadata Documents on). An empty variable counts as unset; a replacement set
-// directly or through its _FILE variant wins over its deprecated name. The second result lists the deprecated names in use.
-func oauthEnvironment(getenv func(string) string) (map[string]string, []deprecatedUse) {
+// reads before the variables lookup finds: the value of each deprecated name
+// under its replacement, then mcp-prometheus's defaults (the dex provider and
+// Client ID Metadata Documents on). lookup has the signature of os.LookupEnv.
+// An empty variable counts as unset; a replacement set directly or through its
+// _FILE variant wins over its deprecated name. The second result lists the
+// deprecated names in use.
+func oauthEnvironment(lookup func(string) (string, bool)) (map[string]string, []deprecatedUse) {
+	getenv := func(name string) string {
+		value, _ := lookup(name)
+		return value
+	}
 	set := map[string]string{}
 	var used []deprecatedUse
 	present := func(name string) bool {
@@ -150,7 +156,7 @@ func SettingsFromEnv(logger *slog.Logger) (oauthconfig.Settings, error) {
 	if err != nil {
 		return oauthconfig.Settings{}, err
 	}
-	set, deprecated := oauthEnvironment(os.Getenv)
+	set, deprecated := oauthEnvironment(os.LookupEnv)
 	for _, use := range deprecated {
 		message := "DEPRECATED: " + use.Name + " is read as " + use.Replacement + "; set " + use.Replacement + " instead"
 		if use.Ignored {

@@ -314,7 +314,10 @@ func TestOAuthEnvironment(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			set, used := oauthEnvironment(func(name string) string { return testCase.env[name] })
+			set, used := oauthEnvironment(func(name string) (string, bool) {
+				value, ok := testCase.env[name]
+				return value, ok
+			})
 			require.Equal(t, testCase.want, set)
 			var usedNames, ignoredNames []string
 			for _, use := range used {
