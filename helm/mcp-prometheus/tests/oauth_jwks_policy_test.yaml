@@ -22,7 +22,7 @@ tests:
           path: spec.template.spec.containers[0].env
           any: true
           content:
-            name: MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
+            name: OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
   - it: lists the JWKS hosts other than the issuer's that may resolve privately
     set:
       app.oauth.allowPrivateIPJWKSHosts:
@@ -32,7 +32,7 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
+            name: OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
             value: keys.internal.example,jwks.internal.example
   - it: still renders the deprecated JWKS value
     set:

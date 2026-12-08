@@ -40,7 +40,7 @@
                         },
                         "allowPrivateURLs": {
                             "type": "boolean",
-                            "description": "Deprecated, no effect. Refused from v0.14.0.",
+                            "description": "Deprecated, no effect. Refused from v0.17.0.",
                             "deprecated": true
                         },
                         "allowPublicRegistration": {

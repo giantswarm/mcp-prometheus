@@ -152,22 +152,22 @@ spec:
           {{- if or .Values.app.env .Values.app.oauth.enabled $hasStaticGroupMap }}
           env:
             {{- if .Values.app.oauth.enabled }}
-            - name: MCP_OAUTH_PROVIDER
+            - name: OAUTH_PROVIDER
               value: {{ $oauthProvider | quote }}
             {{- if .Values.app.oauth.redirectURL }}
-            - name: OAUTH_REDIRECT_URL
+            - name: {{ ternary "OAUTH_GOOGLE_REDIRECT_URL" "OAUTH_DEX_REDIRECT_URL" (eq $oauthProvider "google") }}
               value: {{ .Values.app.oauth.redirectURL | quote }}
             {{- end }}
             {{- if .Values.app.oauth.google.clientID }}
-            - name: GOOGLE_CLIENT_ID
+            - name: OAUTH_GOOGLE_CLIENT_ID
               value: {{ .Values.app.oauth.google.clientID | quote }}
             {{- end }}
-            - name: MCP_OAUTH_ALLOW_PUBLIC_REGISTRATION
+            - name: OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION
               value: {{ .Values.app.oauth.allowPublicRegistration | quote }}
             - name: MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS
               value: {{ or .Values.app.oauth.allowPrivateIPJWKS .Values.app.oauth.allowPrivateURLs | quote }}
             {{- with .Values.app.oauth.allowPrivateIPJWKSHosts }}
-            - name: MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
+            - name: OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
               value: {{ join "," . | quote }}
             {{- end }}
             {{- if .Values.app.oauth.trustedAudiences }}
@@ -187,23 +187,23 @@ spec:
               value: {{ toJson . | quote }}
             {{- end }}
             {{- if .Values.app.oauth.dexCASecret.name }}
-            - name: DEX_CA_FILE
+            - name: OAUTH_DEX_CA_FILE
               value: "/etc/ssl/certs/dex-ca/{{ .Values.app.oauth.dexCASecret.key | default "ca.crt" }}"
             {{- end }}
             {{- with .Values.app.oauth.storage }}
             {{- if eq .type "valkey" }}
-            - name: OAUTH_STORAGE
+            - name: OAUTH_STORAGE_BACKEND
               value: "valkey"
-            - name: VALKEY_URL
+            - name: OAUTH_VALKEY_ADDR
               value: {{ required "app.oauth.storage.valkey.url is required when app.oauth.storage.type is valkey" .valkey.url | quote }}
-            - name: VALKEY_TLS_ENABLED
+            - name: OAUTH_VALKEY_TLS
               value: {{ .valkey.tlsEnabled | quote }}
             {{- with .valkey.keyPrefix }}
-            - name: VALKEY_KEY_PREFIX
+            - name: OAUTH_VALKEY_KEY_PREFIX
               value: {{ . | quote }}
             {{- end }}
             {{- with .valkey.existingSecret }}
-            - name: VALKEY_PASSWORD
+            - name: OAUTH_VALKEY_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ . | quote }}

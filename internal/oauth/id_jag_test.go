@@ -65,29 +65,32 @@ func idJAGClientIDMetadataDocument(t *testing.T) string {
 	return string(document)
 }
 
-func TestConfigFromEnvReadsIDJAGSettings(t *testing.T) {
+func TestSettingsFromEnvReadsIDJAGSettings(t *testing.T) {
+	setGoogleEnv(t)
 	setIDJAGEnv(t, "jwt")
 
-	cfg, err := ConfigFromEnv()
+	settings, err := SettingsFromEnv(discardLogger)
 	require.NoError(t, err)
-	require.Equal(t, "jwt", cfg.AccessTokenFormat)
-	require.Len(t, cfg.TrustedIssuers, 1)
-	require.Equal(t, testIdPIssuer, cfg.TrustedIssuers[0].Issuer)
-	require.True(t, cfg.TrustedIssuers[0].IdPAuthorizationServer)
-	require.Len(t, cfg.PreRegisteredClientIDMetadataDocuments, 1)
-	require.Equal(t, testIDJAGClientID, cfg.PreRegisteredClientIDMetadataDocuments[0].ClientID)
-	require.Equal(t, []string{"private_key_jwt"}, cfg.PreRegisteredClientIDMetadataDocuments[0].TokenEndpointAuthMethodsSupported)
+	require.True(t, settings.Server.IsJWTAccessTokenFormat())
+	require.Len(t, settings.TrustedIssuers, 1)
+	require.Equal(t, testIdPIssuer, settings.TrustedIssuers[0].Issuer)
+	require.True(t, settings.TrustedIssuers[0].IdPAuthorizationServer)
+	documents := settings.Server.PreRegisteredClientIDMetadataDocuments
+	require.Len(t, documents, 1)
+	require.Equal(t, testIDJAGClientID, documents[0].ClientID)
+	require.Equal(t, []string{"private_key_jwt"}, documents[0].TokenEndpointAuthMethodsSupported)
 }
 
-func TestConfigFromEnvRefusesMalformedClientIDMetadataDocuments(t *testing.T) {
+func TestSettingsFromEnvRefusesMalformedClientIDMetadataDocuments(t *testing.T) {
 	for name, value := range map[string]string{
 		"not JSON":      "{",
 		"not an array":  `{"client_id":"` + testIDJAGClientID + `"}`,
 		"trailing data": `[] []`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			setGoogleEnv(t)
 			t.Setenv("OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS", value)
-			_, err := ConfigFromEnv()
+			_, err := SettingsFromEnv(discardLogger)
 			require.ErrorContains(t, err, "OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS")
 		})
 	}
@@ -98,16 +101,12 @@ func TestConfigFromEnvRefusesMalformedClientIDMetadataDocuments(t *testing.T) {
 // identity-assertion-authz-grant section 7.2), which clients such as muster
 // require before exchanging an ID-JAG for an access token.
 func TestNewHandlerAdvertisesIDJAGGrantProfile(t *testing.T) {
+	setGoogleEnv(t)
 	setIDJAGEnv(t, "jwt")
-	cfg, err := ConfigFromEnv()
+	settings, err := SettingsFromEnv(discardLogger)
 	require.NoError(t, err)
-	fromEnv := cfg
-	cfg = googleConfig()
-	cfg.TrustedIssuers = fromEnv.TrustedIssuers
-	cfg.AccessTokenFormat = fromEnv.AccessTokenFormat
-	cfg.PreRegisteredClientIDMetadataDocuments = fromEnv.PreRegisteredClientIDMetadataDocuments
 
-	h, cleanup, err := NewHandler(t.Context(), cfg, nil, slog.Default())
+	h, cleanup, err := NewHandler(t.Context(), settings, nil, slog.Default())
 	require.NoError(t, err)
 	defer cleanup()
 
@@ -124,19 +123,11 @@ func TestNewHandlerAdvertisesIDJAGGrantProfile(t *testing.T) {
 }
 
 func TestNewHandlerIDJAGRequiresJWTAccessTokens(t *testing.T) {
+	setGoogleEnv(t)
 	setIDJAGEnv(t, "")
-	fromEnv, err := ConfigFromEnv()
+	settings, err := SettingsFromEnv(discardLogger)
 	require.NoError(t, err)
-	cfg := googleConfig()
-	cfg.TrustedIssuers = fromEnv.TrustedIssuers
 
-	_, _, err = NewHandler(t.Context(), cfg, nil, slog.Default())
+	_, _, err = NewHandler(t.Context(), settings, nil, slog.Default())
 	require.Error(t, err)
-}
-
-func TestServerConfigCarriesIDJAGSettings(t *testing.T) {
-	documents := []server.ClientMetadata{{ClientID: testIDJAGClientID}}
-	got := serverConfig(Config{AccessTokenFormat: "jwt", PreRegisteredClientIDMetadataDocuments: documents})
-	require.True(t, got.IsJWTAccessTokenFormat())
-	require.Equal(t, documents, got.PreRegisteredClientIDMetadataDocuments)
 }

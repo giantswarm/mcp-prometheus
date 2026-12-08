@@ -2,11 +2,14 @@
 //
 // It wraps the [github.com/giantswarm/mcp-oauth] library to initialise an HTTP handler
 // that exposes the full OAuth 2.1 flow (PKCE, token rotation, dynamic client
-// registration) backed by a Dex OIDC provider.
+// registration) backed by a Dex or Google provider. mcp-oauth's
+// oauthconfig.SettingsFromEnv reads the OAUTH_* environment variables.
 //
 // # Usage
 //
-//	handler, cleanup, err := oauth.NewHandler(ctx, cfg, []string{"/mcp"}, logger)
+//	settings, err := oauth.SettingsFromEnv(logger)
+//	if err != nil { ... }
+//	handler, cleanup, err := oauth.NewHandler(ctx, settings, []string{"/mcp"}, logger)
 //	if err != nil { ... }
 //	defer cleanup()
 //	handler.RegisterAuthorizationServerMetadataRoutes(mux)
