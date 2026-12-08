@@ -66,32 +66,37 @@ Environment Variables:
   ALERTMANAGER_URL    - Optional: Alertmanager base URL for get_alertmanager_alerts
                         (Mimir: http://mimir-gateway.mimir/alertmanager); shares the auth above
 
-OAuth 2.1 (when --enable-oauth is set):
-  MCP_OAUTH_ISSUER              - OAuth issuer URL (required)
-  MCP_OAUTH_ENCRYPTION_KEY      - AES-256-GCM key for token encryption (32 bytes, base64 or hex, required)
-  MCP_OAUTH_PROVIDER            - Identity provider: dex (default) or google
-  OAUTH_REDIRECT_URL            - OAuth callback URL, e.g. https://mcp.example.com/oauth/callback
-                                  (required; legacy DEX_REDIRECT_URL is still honoured)
+OAuth 2.1 (when --enable-oauth is set), read by mcp-oauth's oauthconfig.SettingsFromEnv:
+  OAUTH_ISSUER                  - OAuth issuer URL (required)
+  OAUTH_ENCRYPTION_KEY          - AES-256-GCM key for token encryption (32 bytes, base64 or hex)
+  OAUTH_PROVIDER                - Identity provider: dex (default) or google
+  OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION
+                                - Allow unauthenticated dynamic client registration (dev only)
   OAUTH_TRUSTED_AUDIENCES       - Comma-separated client IDs whose forwarded ID tokens are accepted (SSO)
-  OAUTH_STORAGE                 - Storage backend: memory (default) or valkey
-  VALKEY_URL                    - Valkey connection URL (when OAUTH_STORAGE=valkey)
-
-  Provider dex:
-  DEX_ISSUER_URL                - Dex OIDC issuer URL (required)
-  DEX_CLIENT_ID                 - Dex OAuth client ID (required)
-  DEX_CLIENT_SECRET             - Dex OAuth client secret (required)
-  DEX_CA_FILE                   - Optional: PEM CA file for Dex/JWKS TLS verification
-                                  (private-CA installations; added to the system pool)
-  MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
+  OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
                                 - Comma-separated hosts, other than the issuer's own, whose JWKS may resolve
                                   to an RFC 1918 or RFC 4193 address (a jwks_uri the IdP's discovery document
                                   puts on another host); loopback and link-local stay refused
+  OAUTH_STORAGE_BACKEND         - Storage backend: memory (default) or valkey
+  OAUTH_VALKEY_ADDR             - Valkey address, host:port (when OAUTH_STORAGE_BACKEND=valkey)
   MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS - Deprecated, no effect: the configured issuer host may resolve to a private
-                                  address without it; list any other JWKS host in MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
+                                  address without it; list any other JWKS host in OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
+
+  Provider dex:
+  OAUTH_DEX_ISSUER_URL          - Dex OIDC issuer URL (required)
+  OAUTH_DEX_CLIENT_ID           - Dex OAuth client ID (required)
+  OAUTH_DEX_CLIENT_SECRET       - Dex OAuth client secret (required)
+  OAUTH_DEX_REDIRECT_URL        - Callback URL (default: OAUTH_ISSUER + /oauth/callback)
+  OAUTH_DEX_CA_FILE             - Optional: PEM CA file for Dex/JWKS TLS verification
+                                  (private-CA installations; added to the system pool)
 
   Provider google:
-  GOOGLE_CLIENT_ID              - Google OAuth client ID (required)
-  GOOGLE_CLIENT_SECRET          - Google OAuth client secret (required)
+  OAUTH_GOOGLE_CLIENT_ID        - Google OAuth client ID (required)
+  OAUTH_GOOGLE_CLIENT_SECRET    - Google OAuth client secret (required)
+  OAUTH_GOOGLE_REDIRECT_URL     - Callback URL, e.g. https://mcp.example.com/oauth/callback (required)
+
+  The earlier names (MCP_OAUTH_*, DEX_*, GOOGLE_*, VALKEY_*, OAUTH_STORAGE,
+  OAUTH_REDIRECT_URL, DEX_REDIRECT_URL) are deprecated and still read, with a warning.
 
 Tenancy (when --enable-oauth is set):
   --tenancy-mode                - grafana-organization (default), static, or none
@@ -111,7 +116,7 @@ they can be provided as parameters to individual tool calls.`,
 
 	// Add flags for configuring the server
 	cmd.Flags().BoolVar(&debugMode, "debug", false, "Enable debug logging (default: false)")
-	cmd.Flags().BoolVar(&enableOAuth, "enable-oauth", false, "Enable OAuth 2.1 authentication (requires MCP_OAUTH_* plus the DEX_* or GOOGLE_* env vars of the selected MCP_OAUTH_PROVIDER; sse/streamable-http only)")
+	cmd.Flags().BoolVar(&enableOAuth, "enable-oauth", false, "Enable OAuth 2.1 authentication (requires the OAUTH_* env vars of mcp-oauth, including the OAUTH_DEX_* or OAUTH_GOOGLE_* ones of the selected OAUTH_PROVIDER; sse/streamable-http only)")
 
 	// Transport flags
 	cmd.Flags().StringVar(&transport, "transport", "stdio", "Transport type: stdio, sse, or streamable-http")
@@ -159,11 +164,11 @@ func runServe(transport string, debugMode bool, enableOAuth bool,
 			return fmt.Errorf("--enable-oauth is not supported with stdio transport")
 		}
 
-		oauthCfg, err := oauth.ConfigFromEnv()
+		oauthSettings, err := oauth.SettingsFromEnv(logger)
 		if err != nil {
 			return fmt.Errorf("invalid OAuth configuration: %w", err)
 		}
-		h, cleanup, err := oauth.NewHandler(shutdownCtx, oauthCfg, oauthProtectedPaths(transport, httpEndpoint), logger)
+		h, cleanup, err := oauth.NewHandler(shutdownCtx, oauthSettings, oauthProtectedPaths(transport, httpEndpoint), logger)
 		if err != nil {
 			return fmt.Errorf("failed to initialise OAuth handler: %w", err)
 		}

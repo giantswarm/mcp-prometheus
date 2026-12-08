@@ -19,21 +19,21 @@ import (
 func setChainEnv(t *testing.T, idp *oauthtest.IdP, jwksHosts string) {
 	t.Helper()
 	for name, value := range map[string]string{
-		"MCP_OAUTH_ISSUER":                      "https://mcp.example.com",
-		"MCP_OAUTH_ENCRYPTION_KEY":              "",
-		"MCP_OAUTH_PROVIDER":                    "dex",
-		"MCP_OAUTH_ALLOW_PUBLIC_REGISTRATION":   "false",
-		"MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS":       "false",
-		"MCP_OAUTH_ALLOW_PRIVATE_URLS":          "",
-		"OAUTH_ALLOW_PRIVATE_URLS":              "",
-		"MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS": jwksHosts,
-		"OAUTH_REDIRECT_URL":                    "https://mcp.example.com/oauth/callback",
-		"OAUTH_TRUSTED_AUDIENCES":               oauthtest.ClientID,
-		"OAUTH_STORAGE":                         "",
-		"DEX_ISSUER_URL":                        idp.Issuer,
-		"DEX_CLIENT_ID":                         "mcp-prometheus",
-		"DEX_CLIENT_SECRET":                     "lab-only",
-		"DEX_CA_FILE":                           idp.CAFile,
+		"OAUTH_ISSUER":                           "https://mcp.example.com",
+		"OAUTH_ENCRYPTION_KEY":                   "",
+		"OAUTH_PROVIDER":                         "dex",
+		"OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION": "false",
+		"MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS":        "false",
+		"MCP_OAUTH_ALLOW_PRIVATE_URLS":           "",
+		"OAUTH_ALLOW_PRIVATE_URLS":               "",
+		"OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS":      jwksHosts,
+		"OAUTH_DEX_REDIRECT_URL":                 "https://mcp.example.com/oauth/callback",
+		"OAUTH_TRUSTED_AUDIENCES":                oauthtest.ClientID,
+		"OAUTH_STORAGE_BACKEND":                  "",
+		"OAUTH_DEX_ISSUER_URL":                   idp.Issuer,
+		"OAUTH_DEX_CLIENT_ID":                    "mcp-prometheus",
+		"OAUTH_DEX_CLIENT_SECRET":                "lab-only",
+		"OAUTH_DEX_CA_FILE":                      idp.CAFile,
 	} {
 		t.Setenv(name, value)
 	}
@@ -44,9 +44,9 @@ func setChainEnv(t *testing.T, idp *oauthtest.IdP, jwksHosts string) {
 // and the caller the MCP handler saw.
 func callThroughChain(t *testing.T, bearer string) (int, string) {
 	t.Helper()
-	cfg, err := oauth.ConfigFromEnv()
+	settings, err := oauth.SettingsFromEnv(slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
-	h, cleanup, err := oauth.NewHandler(t.Context(), cfg, oauthProtectedPaths("streamable-http", "/mcp"), slog.New(slog.DiscardHandler))
+	h, cleanup, err := oauth.NewHandler(t.Context(), settings, oauthProtectedPaths("streamable-http", "/mcp"), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
 

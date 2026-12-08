@@ -63,16 +63,16 @@ func newIDJAGChain(t *testing.T) *idJAGChain {
 	encryptionKey := make([]byte, 32)
 	_, err = rand.Read(encryptionKey)
 	require.NoError(t, err)
-	t.Setenv("MCP_OAUTH_ISSUER", authorizationServerIssuer)
-	t.Setenv("MCP_OAUTH_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(encryptionKey))
+	t.Setenv("OAUTH_ISSUER", authorizationServerIssuer)
+	t.Setenv("OAUTH_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(encryptionKey))
 	t.Setenv("OAUTH_ACCESS_TOKEN_FORMAT", "jwt")
 	t.Setenv("OAUTH_TRUSTED_ISSUERS", idp.TrustedIssuers(t, []string{resourceIdentifier},
 		map[string]any{"idPAuthorizationServer": true, "allowPrivateIPJWKSHosts": []string{oauthtest.IssuerHost}}))
 	t.Setenv("OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS", string(documents))
 
-	cfg, err := oauth.ConfigFromEnv()
+	settings, err := oauth.SettingsFromEnv(slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
-	h, cleanup, err := oauth.NewHandler(t.Context(), cfg, oauthProtectedPaths("streamable-http", "/mcp"), slog.New(slog.DiscardHandler))
+	h, cleanup, err := oauth.NewHandler(t.Context(), settings, oauthProtectedPaths("streamable-http", "/mcp"), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
 

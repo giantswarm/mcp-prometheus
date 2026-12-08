@@ -1,0 +1,69 @@
+suite: OAuth environment names
+templates:
+  - templates/deployment.yaml
+  - templates/oauth-secret.yaml
+set:
+  app.oauth.enabled: true
+  app.oauth.dexClientSecret: dex-secret
+  app.oauth.encryptionKey: encryption-key
+  app.oauth.redirectURL: https://mcp-prometheus.example.com/oauth/callback
+tests:
+  - it: renders the Dex settings under mcp-oauth's names
+    set:
+      app.oauth.dexCASecret.name: dex-ca
+    asserts:
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_PROVIDER
+            value: dex
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_DEX_REDIRECT_URL
+            value: https://mcp-prometheus.example.com/oauth/callback
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_DEX_CA_FILE
+            value: /etc/ssl/certs/dex-ca/ca.crt
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION
+            value: "false"
+      - template: templates/oauth-secret.yaml
+        exists:
+          path: data.OAUTH_DEX_CLIENT_SECRET
+
+  - it: renders the Google settings under mcp-oauth's names
+    set:
+      app.oauth.provider: google
+      app.oauth.google.clientID: 1234.apps.googleusercontent.com
+      app.oauth.googleClientSecret: google-secret
+    asserts:
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_PROVIDER
+            value: google
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_GOOGLE_REDIRECT_URL
+            value: https://mcp-prometheus.example.com/oauth/callback
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_GOOGLE_CLIENT_ID
+            value: 1234.apps.googleusercontent.com
+      - template: templates/oauth-secret.yaml
+        exists:
+          path: data.OAUTH_GOOGLE_CLIENT_SECRET

@@ -1,10 +1,10 @@
 # Valkey token storage tests for the mcp-prometheus Helm chart
 #
-# app.oauth.storage selects the server's token store through OAUTH_STORAGE and
-# the VALKEY_* environment. The Valkey password comes from the OAuth Secret
-# (VALKEY_PASSWORD, via envFrom) or, when app.oauth.storage.valkey.existingSecret
-# is set, from that Secret, typically the one the Valkey deployment reads its
-# ACL users from.
+# app.oauth.storage selects the server's token store through
+# OAUTH_STORAGE_BACKEND and the OAUTH_VALKEY_* environment. The Valkey password
+# comes from the OAuth Secret (OAUTH_VALKEY_PASSWORD, via envFrom) or, when
+# app.oauth.storage.valkey.existingSecret is set, from that Secret, typically
+# the one the Valkey deployment reads its ACL users from.
 #
 # Run with: helm unittest ./helm/mcp-prometheus
 
@@ -23,7 +23,7 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].env
           content:
-            name: OAUTH_STORAGE
+            name: OAUTH_STORAGE_BACKEND
           any: true
 
   - it: selects the Valkey store
@@ -35,23 +35,28 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: OAUTH_STORAGE
+            name: OAUTH_STORAGE_BACKEND
             value: valkey
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: VALKEY_URL
+            name: OAUTH_VALKEY_ADDR
             value: mcp-prometheus-valkey.mcp-prometheus.svc:6379
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: VALKEY_TLS_ENABLED
+            name: OAUTH_VALKEY_TLS
             value: "false"
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: VALKEY_KEY_PREFIX
+            name: OAUTH_VALKEY_KEY_PREFIX
             value: "mcp:"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_VALKEY_PASSWORD
+          any: true
       - notContains:
           path: spec.template.spec.containers[0].env
           content:
@@ -68,11 +73,18 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: VALKEY_PASSWORD
+            name: OAUTH_VALKEY_PASSWORD
             valueFrom:
               secretKeyRef:
                 name: mcp-prometheus-valkey-auth
                 key: default
+      # Takes precedence over a deprecated VALKEY_PASSWORD key of
+      # app.oauth.existingSecret.
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: VALKEY_PASSWORD
+            value: ""
 
   - it: requires the Valkey address
     set:

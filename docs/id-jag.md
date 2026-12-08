@@ -14,7 +14,7 @@ The access token carries the ID-JAG's `groups`, so tenant resolution works as fo
 
 | Identifier | Value | Where it is used |
 |---|---|---|
-| Authorization server issuer | `MCP_OAUTH_ISSUER`, such as `https://mcp-prometheus.example.com` | The ID-JAG's `aud`. With Dex, the key of the client's `idJAGPolicies` audience settings. |
+| Authorization server issuer | `OAUTH_ISSUER`, such as `https://mcp-prometheus.example.com` | The ID-JAG's `aud`. With Dex, the key of the client's `idJAGPolicies` audience settings. |
 | Resource identifier | The issuer plus the MCP endpoint path, such as `https://mcp-prometheus.example.com/mcp` | The ID-JAG's `resource` and the access token's `aud`. |
 
 With the streamable-http transport, the server describes its MCP endpoint (`--http-endpoint`,
@@ -33,7 +33,7 @@ Helm values are in brackets.
    `certificateAuthority` (`caFile` outside Helm). Any OpenID Provider that issues
    ID-JAGs works.
 2. `OAUTH_ACCESS_TOKEN_FORMAT=jwt` (`app.oauth.accessTokenFormat`). The signing key is
-   derived from `MCP_OAUTH_ENCRYPTION_KEY`, so every replica signs alike.
+   derived from `OAUTH_ENCRYPTION_KEY`, so every replica signs alike.
 3. The client authenticates with `private_key_jwt`. Its client ID is the HTTPS URL of its
    Client ID Metadata Document. The server fetches the document, or uses a copy pinned in
    `OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS`

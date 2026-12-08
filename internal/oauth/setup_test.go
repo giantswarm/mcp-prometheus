@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,294 +22,323 @@ const (
 	testRedirectURL    = "https://mcp.example.com/oauth/callback"
 	testGoogleClientID = "1234.apps.googleusercontent.com"
 	testJWKSHost       = "keys.internal.example"
+
+	envFalse              = "false"
+	envDexClientID        = "OAUTH_DEX_CLIENT_ID"
+	deprecatedDexClientID = "DEX_CLIENT_ID"
 )
 
-func TestConfigFromEnvDefaults(t *testing.T) {
-	// Clear any OAuth env vars to test defaults. ConfigFromEnv uses os.Getenv,
-	// which returns "" whether the var is unset or empty, so t.Setenv(key, "")
-	// is equivalent and auto-restores at test end.
-	for _, key := range []string{
-		"MCP_OAUTH_ISSUER", "MCP_OAUTH_ENCRYPTION_KEY",
-		"MCP_OAUTH_ALLOW_PUBLIC_REGISTRATION",
-		"MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS",
-		"OAUTH_STORAGE", "VALKEY_URL", "VALKEY_PASSWORD",
-		"VALKEY_TLS_ENABLED", "VALKEY_KEY_PREFIX",
-		"DEX_ISSUER_URL", "DEX_CLIENT_ID", "DEX_CLIENT_SECRET", "DEX_REDIRECT_URL",
-		"MCP_OAUTH_PROVIDER", "OAUTH_REDIRECT_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET",
-	} {
-		t.Setenv(key, "")
-	}
+var discardLogger = slog.New(slog.DiscardHandler)
 
-	cfg, err := ConfigFromEnv()
-	require.NoError(t, err)
-
-	if cfg.Provider != ProviderDex {
-		t.Errorf("expected Provider %q by default, got %q", ProviderDex, cfg.Provider)
-	}
-	if cfg.RedirectURL != "" {
-		t.Errorf("expected empty RedirectURL by default, got %q", cfg.RedirectURL)
-	}
-	if cfg.StorageType != "" {
-		t.Errorf("expected empty StorageType by default, got %q", cfg.StorageType)
-	}
-	if cfg.AllowPublicRegistration {
-		t.Error("expected AllowPublicRegistration == false by default")
-	}
-	if cfg.ValkeyTLS {
-		t.Error("expected ValkeyTLS == false by default")
-	}
-	if cfg.AllowPrivateIPJWKS {
-		t.Error("expected AllowPrivateIPJWKS == false by default")
-	}
-}
-
-func TestConfigFromEnvReadsValues(t *testing.T) {
-	t.Setenv("MCP_OAUTH_ISSUER", "https://issuer.example.com")
-	t.Setenv("MCP_OAUTH_ENCRYPTION_KEY", "deadbeef")
-	t.Setenv("MCP_OAUTH_ALLOW_PUBLIC_REGISTRATION", "true")
-	t.Setenv("OAUTH_STORAGE", storageTypeValkey)
-	t.Setenv("VALKEY_URL", "valkey://localhost:6379")
-	t.Setenv("VALKEY_PASSWORD", testSecret)
-	t.Setenv("VALKEY_TLS_ENABLED", "true")
-	t.Setenv("VALKEY_KEY_PREFIX", "myapp:")
-	t.Setenv("DEX_ISSUER_URL", testDexIssuer)
-	t.Setenv("DEX_CLIENT_ID", "mcp-prometheus")
-	t.Setenv("DEX_CLIENT_SECRET", "dexsecret")
-	t.Setenv("DEX_REDIRECT_URL", "https://app.example.com/oauth/callback")
-	t.Setenv("OAUTH_REDIRECT_URL", "")
-	t.Setenv("MCP_OAUTH_PROVIDER", "")
-
-	cfg, err := ConfigFromEnv()
-	require.NoError(t, err)
-
-	checks := []struct {
-		name string
-		got  string
-		want string
-	}{
-		{"Issuer", cfg.Issuer, "https://issuer.example.com"},
-		{"EncryptionKey", cfg.EncryptionKey, "deadbeef"},
-		{"StorageType", cfg.StorageType, storageTypeValkey},
-		{"ValkeyURL", cfg.ValkeyURL, "valkey://localhost:6379"},
-		{"ValkeyPassword", cfg.ValkeyPassword, testSecret},
-		{"ValkeyKeyPrefix", cfg.ValkeyKeyPrefix, "myapp:"},
-		{"DexIssuerURL", cfg.DexIssuerURL, testDexIssuer},
-		{"DexClientID", cfg.DexClientID, "mcp-prometheus"},
-		{"DexClientSecret", cfg.DexClientSecret, "dexsecret"},
-		// Legacy DEX_REDIRECT_URL is honoured when OAUTH_REDIRECT_URL is unset.
-		{"RedirectURL", cfg.RedirectURL, "https://app.example.com/oauth/callback"},
-		{"Provider", cfg.Provider, ProviderDex},
-	}
-	for _, c := range checks {
-		if c.got != c.want {
-			t.Errorf("%s: got %q, want %q", c.name, c.got, c.want)
+// clearOAuthEnv empties every variable SettingsFromEnv reads, so a test sees
+// only the variables it sets.
+func clearOAuthEnv(t *testing.T) {
+	t.Helper()
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		for _, prefix := range []string{"OAUTH_", "MCP_OAUTH_", "DEX_", "GOOGLE_", "VALKEY_"} {
+			if strings.HasPrefix(name, prefix) {
+				t.Setenv(name, "")
+			}
 		}
 	}
-	if !cfg.AllowPublicRegistration {
-		t.Error("expected AllowPublicRegistration == true")
-	}
-	if !cfg.ValkeyTLS {
-		t.Error("expected ValkeyTLS == true")
-	}
 }
 
-func TestConfigFromEnvAllowPrivateIPJWKS(t *testing.T) {
-	t.Setenv("MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS", "true")
+// setGoogleEnv sets a complete configuration under mcp-oauth's names whose
+// provider needs no network.
+func setGoogleEnv(t *testing.T) {
+	t.Helper()
+	clearOAuthEnv(t)
+	t.Setenv("OAUTH_ISSUER", testMCPIssuer)
+	t.Setenv(envProvider, providerGoogle)
+	t.Setenv("OAUTH_GOOGLE_CLIENT_ID", testGoogleClientID)
+	t.Setenv("OAUTH_GOOGLE_CLIENT_SECRET", testSecret)
+	t.Setenv("OAUTH_GOOGLE_REDIRECT_URL", testRedirectURL)
+}
 
-	cfg, err := ConfigFromEnv()
+func testEncryptionKey() string {
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i)
+	}
+	return base64.StdEncoding.EncodeToString(key)
+}
+
+func TestSettingsFromEnvLibraryNames(t *testing.T) {
+	clearOAuthEnv(t)
+	t.Setenv("OAUTH_ISSUER", testMCPIssuer)
+	t.Setenv("OAUTH_ENCRYPTION_KEY", testEncryptionKey())
+	t.Setenv("OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION", envTrue)
+	t.Setenv("OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS", " "+testJWKSHost+", ,jwks.internal.example ")
+	t.Setenv("OAUTH_TRUSTED_AUDIENCES", "muster-client")
+	t.Setenv("OAUTH_STORAGE_BACKEND", "valkey")
+	t.Setenv("OAUTH_VALKEY_ADDR", "valkey:6379")
+	t.Setenv("OAUTH_VALKEY_PASSWORD", testSecret)
+	t.Setenv("OAUTH_VALKEY_TLS", envTrue)
+	t.Setenv("OAUTH_VALKEY_KEY_PREFIX", "myapp:")
+	t.Setenv("OAUTH_DEX_ISSUER_URL", testDexIssuer)
+	t.Setenv(envDexClientID, "mcp-prometheus")
+	t.Setenv("OAUTH_DEX_CLIENT_SECRET", "dexsecret")
+
+	settings, err := SettingsFromEnv(discardLogger)
 	require.NoError(t, err)
-	if !cfg.AllowPrivateIPJWKS {
-		t.Error("expected AllowPrivateIPJWKS == true when MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS=true")
+
+	require.Equal(t, testMCPIssuer, settings.Server.Issuer)
+	require.True(t, settings.Server.AllowPublicClientRegistration)
+	require.True(t, settings.Server.EnableClientIDMetadataDocuments)
+	require.Equal(t, []string{testJWKSHost, "jwks.internal.example"}, settings.Server.AllowPrivateIPJWKSHosts)
+	require.Equal(t, []string{"muster-client"}, settings.Server.TrustedAudiences)
+	require.NotNil(t, settings.Encryptor)
+
+	require.NotNil(t, settings.Dex, "the provider defaults to dex")
+	require.Nil(t, settings.Google)
+	require.Equal(t, testDexIssuer, settings.Dex.IssuerURL)
+	require.Equal(t, "mcp-prometheus", settings.Dex.ClientID)
+	require.Equal(t, "dexsecret", settings.Dex.ClientSecret)
+	require.Equal(t, testRedirectURL, settings.Dex.RedirectURL, "the redirect URL defaults to the issuer's callback")
+	require.Empty(t, settings.Dex.Scopes, "the Dex default scopes, which request groups, apply")
+
+	require.NotNil(t, settings.Valkey)
+	require.Equal(t, "valkey:6379", settings.Valkey.Address)
+	require.Equal(t, testSecret, settings.Valkey.Password)
+	require.Equal(t, "myapp:", settings.Valkey.KeyPrefix)
+	require.NotNil(t, settings.Valkey.TLS)
+	require.True(t, settings.Valkey.MigrateFamilyRevocationIndex)
+}
+
+// TestSettingsFromEnvDeprecatedNames proves every name an earlier release
+// read still configures the server, and that SettingsFromEnv leaves the
+// environment as it found it.
+func TestSettingsFromEnvDeprecatedNames(t *testing.T) {
+	clearOAuthEnv(t)
+	t.Setenv("MCP_OAUTH_ISSUER", testMCPIssuer)
+	t.Setenv("MCP_OAUTH_ENCRYPTION_KEY", testEncryptionKey())
+	t.Setenv("MCP_OAUTH_PROVIDER", " Dex ")
+	t.Setenv("MCP_OAUTH_ALLOW_PUBLIC_REGISTRATION", envTrue)
+	t.Setenv("MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS", testJWKSHost)
+	t.Setenv("OAUTH_STORAGE", "valkey")
+	t.Setenv("VALKEY_URL", "valkey:6379")
+	t.Setenv("VALKEY_PASSWORD", testSecret)
+	t.Setenv("VALKEY_TLS_ENABLED", envTrue)
+	t.Setenv("VALKEY_KEY_PREFIX", "myapp:")
+	t.Setenv("DEX_ISSUER_URL", testDexIssuer)
+	t.Setenv(deprecatedDexClientID, "mcp-prometheus")
+	t.Setenv("DEX_CLIENT_SECRET", "dexsecret")
+	t.Setenv(envDexRedirectLegacy, "https://app.example.com/oauth/callback")
+
+	var logs bytes.Buffer
+	settings, err := SettingsFromEnv(slog.New(slog.NewTextHandler(&logs, nil)))
+	require.NoError(t, err)
+
+	require.Equal(t, testMCPIssuer, settings.Server.Issuer)
+	require.True(t, settings.Server.AllowPublicClientRegistration)
+	require.Equal(t, []string{testJWKSHost}, settings.Server.AllowPrivateIPJWKSHosts)
+	require.NotNil(t, settings.Encryptor)
+	require.NotNil(t, settings.Dex)
+	require.Equal(t, testDexIssuer, settings.Dex.IssuerURL)
+	require.Equal(t, "mcp-prometheus", settings.Dex.ClientID)
+	require.Equal(t, "dexsecret", settings.Dex.ClientSecret)
+	require.Equal(t, "https://app.example.com/oauth/callback", settings.Dex.RedirectURL)
+	require.NotNil(t, settings.Valkey)
+	require.Equal(t, "valkey:6379", settings.Valkey.Address)
+	require.Equal(t, testSecret, settings.Valkey.Password)
+	require.Equal(t, "myapp:", settings.Valkey.KeyPrefix)
+	require.NotNil(t, settings.Valkey.TLS)
+
+	require.Contains(t, logs.String(), "DEPRECATED: DEX_CLIENT_ID is read as OAUTH_DEX_CLIENT_ID; set OAUTH_DEX_CLIENT_ID instead")
+	require.Contains(t, logs.String(), "DEPRECATED: DEX_REDIRECT_URL is read as OAUTH_DEX_REDIRECT_URL")
+	require.Contains(t, logs.String(), "DEPRECATED: MCP_OAUTH_ISSUER is read as OAUTH_ISSUER")
+
+	for _, name := range []string{"OAUTH_ISSUER", envProvider, envDexClientID, "OAUTH_VALKEY_ADDR", envClientIDMetadataDocuments} {
+		require.Empty(t, os.Getenv(name), name)
 	}
 }
 
-func TestConfigFromEnvGoogleProvider(t *testing.T) {
-	t.Setenv("MCP_OAUTH_PROVIDER", " Google ") // normalised: trimmed + lower-cased
+func TestSettingsFromEnvDeprecatedGoogleNames(t *testing.T) {
+	clearOAuthEnv(t)
+	t.Setenv("MCP_OAUTH_ISSUER", testMCPIssuer)
+	t.Setenv("MCP_OAUTH_PROVIDER", " Google ")
 	t.Setenv("GOOGLE_CLIENT_ID", testGoogleClientID)
 	t.Setenv("GOOGLE_CLIENT_SECRET", testSecret)
-	t.Setenv("OAUTH_REDIRECT_URL", testRedirectURL)
-	t.Setenv("DEX_REDIRECT_URL", "https://legacy.example.com/oauth/callback")
+	t.Setenv(envRedirect, testRedirectURL)
+	t.Setenv(envDexRedirectLegacy, "https://legacy.example.com/oauth/callback")
 
-	cfg, err := ConfigFromEnv()
+	settings, err := SettingsFromEnv(discardLogger)
 	require.NoError(t, err)
-
-	if cfg.Provider != ProviderGoogle {
-		t.Errorf("Provider: got %q, want %q", cfg.Provider, ProviderGoogle)
-	}
-	if cfg.GoogleClientID != testGoogleClientID {
-		t.Errorf("GoogleClientID: got %q", cfg.GoogleClientID)
-	}
-	if cfg.GoogleClientSecret != testSecret {
-		t.Errorf("GoogleClientSecret: got %q", cfg.GoogleClientSecret)
-	}
-	// OAUTH_REDIRECT_URL takes precedence over the legacy DEX_REDIRECT_URL.
-	if cfg.RedirectURL != testRedirectURL {
-		t.Errorf("RedirectURL: got %q, want %q", cfg.RedirectURL, testRedirectURL)
-	}
+	require.Nil(t, settings.Dex)
+	require.NotNil(t, settings.Google)
+	require.Equal(t, testGoogleClientID, settings.Google.ClientID)
+	require.Equal(t, testSecret, settings.Google.ClientSecret)
+	require.Equal(t, testRedirectURL, settings.Google.RedirectURL, "OAUTH_REDIRECT_URL wins over DEX_REDIRECT_URL")
 }
 
-// --- NewHandler validation errors (no Dex/network required) ---
+func TestSettingsFromEnvRefusesConflictingNames(t *testing.T) {
+	setGoogleEnv(t)
+	t.Setenv("GOOGLE_CLIENT_ID", "other.apps.googleusercontent.com")
 
-func TestNewHandlerUnknownProvider(t *testing.T) {
-	cfg := Config{
-		Issuer:      testMCPIssuer,
-		RedirectURL: testRedirectURL,
-		Provider:    "okta",
-	}
-	_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
-	if err == nil {
-		t.Fatal("expected error for unknown provider")
-	}
-	if !strings.Contains(err.Error(), "unsupported MCP_OAUTH_PROVIDER") {
-		t.Errorf("error should name the env var, got: %v", err)
-	}
+	_, err := SettingsFromEnv(discardLogger)
+	require.ErrorContains(t, err, "OAUTH_GOOGLE_CLIENT_ID and its deprecated name GOOGLE_CLIENT_ID are set to different values")
 }
 
-func TestNewHandlerGoogleMissingClientID(t *testing.T) {
-	cfg := Config{
-		Issuer:             testMCPIssuer,
-		RedirectURL:        testRedirectURL,
-		Provider:           ProviderGoogle,
-		GoogleClientSecret: testSecret,
-	}
-	_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
-	if err == nil {
-		t.Fatal("expected error when GOOGLE_CLIENT_ID is empty")
-	}
-	if !strings.Contains(err.Error(), "GOOGLE_CLIENT_ID") {
-		t.Errorf("error should name GOOGLE_CLIENT_ID, got: %v", err)
-	}
+func TestSettingsFromEnvRefusesGitHub(t *testing.T) {
+	setGoogleEnv(t)
+	t.Setenv(envProvider, "github")
+	t.Setenv("OAUTH_GITHUB_CLIENT_ID", "id")
+	t.Setenv("OAUTH_GITHUB_CLIENT_SECRET", testSecret)
+	t.Setenv("OAUTH_GITHUB_REDIRECT_URL", testRedirectURL)
+
+	_, err := SettingsFromEnv(discardLogger)
+	require.ErrorContains(t, err, "OAUTH_PROVIDER=github is not supported")
 }
 
-func TestNewHandlerGoogleMissingClientSecret(t *testing.T) {
-	cfg := Config{
-		Issuer:         testMCPIssuer,
-		RedirectURL:    testRedirectURL,
-		Provider:       ProviderGoogle,
-		GoogleClientID: testGoogleClientID,
-	}
-	_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
-	if err == nil {
-		t.Fatal("expected error when GOOGLE_CLIENT_SECRET is empty")
-	}
-	if !strings.Contains(err.Error(), "GOOGLE_CLIENT_SECRET") {
-		t.Errorf("error should name GOOGLE_CLIENT_SECRET, got: %v", err)
-	}
+func TestSettingsFromEnvValkeyRequiresEncryptionKey(t *testing.T) {
+	setGoogleEnv(t)
+	t.Setenv("OAUTH_STORAGE_BACKEND", "valkey")
+	t.Setenv("OAUTH_VALKEY_ADDR", "127.0.0.1:1")
+
+	_, err := SettingsFromEnv(discardLogger)
+	require.ErrorContains(t, err, "OAUTH_ENCRYPTION_KEY")
 }
 
-// TestNewHandlerGoogleProvider proves the Google path needs none of the DEX_*
-// variables. Google's endpoints are static, so no network access is required
-// to construct the provider or the server.
-func TestNewHandlerGoogleProvider(t *testing.T) {
-	cfg := Config{
-		Issuer:             testMCPIssuer,
-		RedirectURL:        testRedirectURL,
-		Provider:           ProviderGoogle,
-		GoogleClientID:     testGoogleClientID,
-		GoogleClientSecret: testSecret,
-		// DEX_CA_FILE / private URLs are dex-only: they must be ignored, not fatal.
-		DexCAFile:          filepath.Join(t.TempDir(), "absent.crt"),
-		AllowPrivateIPJWKS: true,
-	}
-	h, cleanup, err := NewHandler(t.Context(), cfg, nil, slog.Default())
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	defer cleanup()
-	if h == nil {
-		t.Error("expected non-nil handler")
-	}
+func TestSettingsFromEnvMissingDexIssuer(t *testing.T) {
+	clearOAuthEnv(t)
+	t.Setenv("OAUTH_ISSUER", testMCPIssuer)
+	t.Setenv(envDexClientID, "id")
+	t.Setenv("OAUTH_DEX_CLIENT_SECRET", testSecret)
+
+	_, err := SettingsFromEnv(discardLogger)
+	require.ErrorContains(t, err, "OAUTH_DEX_ISSUER_URL")
 }
 
-func TestNewHandlerMissingIssuer(t *testing.T) {
-	cfg := Config{
-		DexIssuerURL:    testDexIssuer,
-		DexClientID:     "id",
-		DexClientSecret: testSecret,
-		RedirectURL:     "https://app.example.com/callback",
-	}
-	_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
-	if err == nil {
-		t.Error("expected error when Issuer is empty")
-	}
+func TestSettingsFromEnvMissingIssuer(t *testing.T) {
+	setGoogleEnv(t)
+	t.Setenv("OAUTH_ISSUER", "")
+
+	_, err := SettingsFromEnv(discardLogger)
+	require.ErrorContains(t, err, "OAUTH_ISSUER")
 }
 
-func TestNewHandlerMissingDexIssuer(t *testing.T) {
-	cfg := Config{
-		Issuer:          testMCPIssuer,
-		DexClientID:     "id",
-		DexClientSecret: testSecret,
-		RedirectURL:     "https://app.example.com/callback",
+func TestSettingsFromEnvUnreadableDexCAFile(t *testing.T) {
+	clearOAuthEnv(t)
+	t.Setenv("OAUTH_ISSUER", testMCPIssuer)
+	t.Setenv("OAUTH_DEX_ISSUER_URL", testDexIssuer)
+	t.Setenv(envDexClientID, "mcp-prometheus")
+	t.Setenv("OAUTH_DEX_CLIENT_SECRET", testSecret)
+	t.Setenv("DEX_CA_FILE", filepath.Join(t.TempDir(), "absent.crt"))
+
+	_, err := SettingsFromEnv(discardLogger)
+	require.ErrorContains(t, err, "OAUTH_DEX_CA_FILE")
+}
+
+func TestOAuthEnvironment(t *testing.T) {
+	tests := []struct {
+		name      string
+		env       map[string]string
+		want      map[string]string
+		wantUsed  []string
+		wantError string
+	}{
+		{
+			name: "defaults",
+			want: map[string]string{envProvider: providerDex, envClientIDMetadataDocuments: envTrue},
+		},
+		{
+			name: "library names are left to mcp-oauth",
+			env:  map[string]string{envProvider: providerGoogle, envClientIDMetadataDocuments: envFalse},
+			want: map[string]string{},
+		},
+		{
+			name:     "deprecated name fills its replacement",
+			env:      map[string]string{deprecatedDexClientID: "id"},
+			want:     map[string]string{envDexClientID: "id", envProvider: providerDex, envClientIDMetadataDocuments: envTrue},
+			wantUsed: []string{deprecatedDexClientID},
+		},
+		{
+			name:     "deprecated name equal to its replacement",
+			env:      map[string]string{deprecatedDexClientID: "id", envDexClientID: "id", envProvider: providerDex},
+			want:     map[string]string{envClientIDMetadataDocuments: envTrue},
+			wantUsed: []string{deprecatedDexClientID},
+		},
+		{
+			name:      "deprecated name differing from its replacement",
+			env:       map[string]string{deprecatedDexClientID: "old", envDexClientID: "new"},
+			wantError: "OAUTH_DEX_CLIENT_ID and its deprecated name DEX_CLIENT_ID are set to different values; set only OAUTH_DEX_CLIENT_ID",
+		},
+		{
+			name:      "deprecated secret with the replacement's file",
+			env:       map[string]string{"DEX_CLIENT_SECRET": "old", "OAUTH_DEX_CLIENT_SECRET_FILE": "/secret"},
+			wantError: "DEX_CLIENT_SECRET cannot be combined with OAUTH_DEX_CLIENT_SECRET_FILE",
+		},
+		{
+			name:     "provider is normalised",
+			env:      map[string]string{"MCP_OAUTH_PROVIDER": " Google ", envRedirect: testRedirectURL},
+			want:     map[string]string{envProvider: providerGoogle, "OAUTH_GOOGLE_REDIRECT_URL": testRedirectURL, envClientIDMetadataDocuments: envTrue},
+			wantUsed: []string{"MCP_OAUTH_PROVIDER", envRedirect},
+		},
+		{
+			name:     "DEX_REDIRECT_URL names the Google callback too",
+			env:      map[string]string{envProvider: providerGoogle, envDexRedirectLegacy: testRedirectURL},
+			want:     map[string]string{"OAUTH_GOOGLE_REDIRECT_URL": testRedirectURL, envClientIDMetadataDocuments: envTrue},
+			wantUsed: []string{envDexRedirectLegacy},
+		},
+		{
+			name:      "OAUTH_REDIRECT_URL differing from the provider's",
+			env:       map[string]string{envRedirect: testRedirectURL, "OAUTH_DEX_REDIRECT_URL": "https://other.example.com/oauth/callback"},
+			wantError: "OAUTH_DEX_REDIRECT_URL and its deprecated name OAUTH_REDIRECT_URL",
+		},
+		{
+			name: "DEX_REDIRECT_URL is ignored while another callback URL is set",
+			env:  map[string]string{envProvider: providerDex, "OAUTH_DEX_REDIRECT_URL": testRedirectURL, envDexRedirectLegacy: "https://legacy.example.com/oauth/callback"},
+			want: map[string]string{envClientIDMetadataDocuments: envTrue},
+		},
+		{
+			name: "booleans and storage keep their earlier parsing",
+			env:  map[string]string{"MCP_OAUTH_ALLOW_PUBLIC_REGISTRATION": "1", "VALKEY_TLS_ENABLED": envTrue, "OAUTH_STORAGE": "disk"},
+			want: map[string]string{
+				"OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION": envFalse, "OAUTH_VALKEY_TLS": envTrue, "OAUTH_STORAGE_BACKEND": "memory",
+				envProvider: providerDex, envClientIDMetadataDocuments: envTrue,
+			},
+			wantUsed: []string{"MCP_OAUTH_ALLOW_PUBLIC_REGISTRATION", "OAUTH_STORAGE", "VALKEY_TLS_ENABLED"},
+		},
+		{
+			name: "no provider without the authorization server",
+			env:  map[string]string{"OAUTH_ENABLE_AUTHORIZATION_SERVER": envFalse},
+			want: map[string]string{envClientIDMetadataDocuments: envTrue},
+		},
 	}
-	_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
-	if err == nil {
-		t.Error("expected error when DexIssuerURL is empty")
-	}
-}
-
-func TestNewHandlerMissingRedirectURL(t *testing.T) {
-	cfg := Config{
-		Issuer:          testMCPIssuer,
-		DexIssuerURL:    testDexIssuer,
-		DexClientID:     "id",
-		DexClientSecret: testSecret,
-		// RedirectURL intentionally missing
-	}
-	_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
-	if err == nil {
-		t.Error("expected error when RedirectURL is empty")
-	}
-}
-
-// --- valkeyConfig / storage settings ---
-
-func TestValkeyConfigMissingURL(t *testing.T) {
-	_, err := valkeyConfig(Config{})
-	require.ErrorContains(t, err, "VALKEY_URL")
-}
-
-func TestValkeyConfig(t *testing.T) {
-	got, err := valkeyConfig(Config{ValkeyURL: "valkey:6379", ValkeyPassword: testSecret, ValkeyTLS: true, ValkeyKeyPrefix: "test:"})
-	require.NoError(t, err)
-	require.Equal(t, "valkey:6379", got.Address)
-	require.Equal(t, testSecret, got.Password)
-	require.Equal(t, "test:", got.KeyPrefix)
-	require.NotNil(t, got.TLS)
-	require.True(t, got.MigrateFamilyRevocationIndex)
-}
-
-func TestNewHandlerValkeyRequiresEncryptionKey(t *testing.T) {
-	cfg := googleConfig()
-	cfg.StorageType = storageTypeValkey
-	cfg.ValkeyURL = "127.0.0.1:1"
-	_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
-	require.ErrorContains(t, err, "MCP_OAUTH_ENCRYPTION_KEY")
-}
-
-// googleConfig is a complete configuration whose provider needs no network.
-func googleConfig() Config {
-	return Config{
-		Issuer:             testMCPIssuer,
-		RedirectURL:        testRedirectURL,
-		Provider:           ProviderGoogle,
-		GoogleClientID:     testGoogleClientID,
-		GoogleClientSecret: testSecret,
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			set, used, err := oauthEnvironment(func(name string) string { return testCase.env[name] })
+			if testCase.wantError != "" {
+				require.ErrorContains(t, err, testCase.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, testCase.want, set)
+			var usedNames []string
+			for _, name := range used {
+				usedNames = append(usedNames, name.Name)
+			}
+			require.Equal(t, testCase.wantUsed, usedNames)
+		})
 	}
 }
 
 // --- NewHandler with a provider that needs no network ---
 
-func TestNewHandlerMemoryStore(t *testing.T) {
-	cfg := googleConfig()
-	cfg.AllowPublicRegistration = true
-	h, cleanup, err := NewHandler(t.Context(), cfg, nil, slog.Default())
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+// TestNewHandlerGoogleProvider proves the Google path needs none of the Dex
+// variables: a Dex CA file is ignored, not fatal.
+func TestNewHandlerGoogleProvider(t *testing.T) {
+	setGoogleEnv(t)
+	t.Setenv("DEX_CA_FILE", filepath.Join(t.TempDir(), "absent.crt"))
+	t.Setenv("MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS", envTrue)
+
+	settings, err := SettingsFromEnv(discardLogger)
+	require.NoError(t, err)
+	h, cleanup, err := NewHandler(t.Context(), settings, nil, discardLogger)
+	require.NoError(t, err)
 	defer cleanup()
-	if h == nil {
-		t.Error("expected non-nil handler")
-	}
+	require.NotNil(t, h)
 }
 
 func TestNewHandlerEncryptionKey(t *testing.T) {
@@ -326,9 +356,12 @@ func TestNewHandlerEncryptionKey(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := googleConfig()
-			cfg.EncryptionKey = tt.encoded
-			h, cleanup, err := NewHandler(t.Context(), cfg, nil, slog.Default())
+			setGoogleEnv(t)
+			t.Setenv("OAUTH_ENCRYPTION_KEY", tt.encoded)
+			settings, err := SettingsFromEnv(discardLogger)
+			require.NoError(t, err)
+			require.NotNil(t, settings.Encryptor)
+			h, cleanup, err := NewHandler(t.Context(), settings, nil, discardLogger)
 			require.NoError(t, err)
 			defer cleanup()
 			require.NotNil(t, h)
@@ -336,87 +369,58 @@ func TestNewHandlerEncryptionKey(t *testing.T) {
 	}
 }
 
-func TestNewHandlerInvalidEncryptionKey(t *testing.T) {
-	// Every rejected key fails at start with an error that names the format
-	// the server expects, so an operator can fix the Secret from the log line.
-	tests := []struct {
-		name string
-		key  string
-	}{
-		{"short base64", "AQIDBAU="}, // 5 bytes, not 32
-		{"short hex", "0102030405"},
-		{"neither base64 nor hex", "not a key!"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := googleConfig()
-			cfg.EncryptionKey = tt.key
-			_, _, err := NewHandler(t.Context(), cfg, nil, slog.Default())
-			require.ErrorContains(t, err, "openssl rand -base64 32")
+func TestSettingsFromEnvInvalidEncryptionKey(t *testing.T) {
+	for name, key := range map[string]string{
+		"short base64":           "AQIDBAU=", // 5 bytes, not 32
+		"short hex":              "0102030405",
+		"neither base64 nor hex": "not a key!",
+	} {
+		t.Run(name, func(t *testing.T) {
+			setGoogleEnv(t)
+			t.Setenv("MCP_OAUTH_ENCRYPTION_KEY", key)
+			_, err := SettingsFromEnv(discardLogger)
+			require.ErrorContains(t, err, "OAUTH_ENCRYPTION_KEY")
 		})
 	}
 }
 
-func TestServerConfigDoesNotPassPrivateIPJWKS(t *testing.T) {
-	for _, provider := range []string{ProviderDex, ProviderGoogle} {
-		t.Run(provider, func(t *testing.T) {
-			got := serverConfig(Config{Provider: provider, AllowPrivateIPJWKS: true})
-			require.False(t, got.AllowPrivateIPJWKS) //nolint:staticcheck // SA1019: asserting the deprecated field stays unset
-			require.Empty(t, got.AllowPrivateIPJWKSHosts)
-		})
-	}
-}
-
-func TestConfigFromEnvPrivateIPJWKSHosts(t *testing.T) {
-	t.Setenv("MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS", " "+testJWKSHost+", ,jwks.internal.example ")
-
-	cfg, err := ConfigFromEnv()
+func TestSettingsFromEnvWarnsWithoutEncryptionKey(t *testing.T) {
+	setGoogleEnv(t)
+	var logs bytes.Buffer
+	_, err := SettingsFromEnv(slog.New(slog.NewTextHandler(&logs, nil)))
 	require.NoError(t, err)
-	require.Equal(t, []string{testJWKSHost, "jwks.internal.example"}, cfg.AllowPrivateIPJWKSHosts)
+	require.Contains(t, logs.String(), "OAUTH_ENCRYPTION_KEY is not set")
+	require.Contains(t, logs.String(), "openssl rand -base64 32")
+}
 
-	t.Setenv("MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS", "")
-	cfg, err = ConfigFromEnv()
+// --- private-address JWKS settings ---
+
+func TestSettingsFromEnvDoesNotPassPrivateIPJWKS(t *testing.T) {
+	setGoogleEnv(t)
+	t.Setenv("MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS", envTrue)
+
+	settings, err := SettingsFromEnv(discardLogger)
 	require.NoError(t, err)
-	require.Empty(t, cfg.AllowPrivateIPJWKSHosts)
+	require.False(t, settings.Server.AllowPrivateIPJWKS) //nolint:staticcheck // SA1019: asserting the deprecated field stays unset
+	require.Empty(t, settings.Server.AllowPrivateIPJWKSHosts)
 }
 
-func TestServerConfigPassesPrivateIPJWKSHosts(t *testing.T) {
-	got := serverConfig(Config{
-		Issuer:                  testMCPIssuer,
-		Provider:                ProviderDex,
-		TrustedAudiences:        []string{"muster-client"},
-		AllowPrivateIPJWKSHosts: []string{testJWKSHost},
-	})
-	require.Equal(t, testMCPIssuer, got.Issuer)
-	require.Equal(t, []string{"muster-client"}, got.TrustedAudiences)
-	require.Equal(t, []string{testJWKSHost}, got.AllowPrivateIPJWKSHosts)
-	require.False(t, got.AllowPrivateIPJWKS) //nolint:staticcheck // SA1019: asserting the deprecated field stays unset
-}
-
-func TestWarnPrivateIPJWKSInert(t *testing.T) {
+func TestWarnPrivateIPJWKS(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
 
-	warnPrivateIPJWKSInert(Config{}, logger)
+	warnPrivateIPJWKS(false, "", logger)
 	require.Empty(t, buf.String())
 
-	warnPrivateIPJWKSInert(Config{AllowPrivateIPJWKS: true}, logger)
+	warnPrivateIPJWKS(true, "", logger)
 	require.Contains(t, buf.String(), "level=WARN")
 	require.Contains(t, buf.String(), "MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS")
 	require.Contains(t, buf.String(), "has no effect")
-	require.Contains(t, buf.String(), "MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS")
-}
+	require.Contains(t, buf.String(), "OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS")
 
-// --- Dex CA file (private-CA installations) ---
-
-func TestConfigFromEnvDexCAFile(t *testing.T) {
-	t.Setenv("DEX_CA_FILE", "/etc/ssl/certs/dex-ca/ca.crt")
-
-	cfg, err := ConfigFromEnv()
-	require.NoError(t, err)
-	if cfg.DexCAFile != "/etc/ssl/certs/dex-ca/ca.crt" {
-		t.Errorf("DexCAFile: got %q", cfg.DexCAFile)
-	}
+	buf.Reset()
+	warnPrivateIPJWKS(false, "MCP_OAUTH_ALLOW_PRIVATE_URLS", logger)
+	require.Contains(t, buf.String(), "DEPRECATED: MCP_OAUTH_ALLOW_PRIVATE_URLS is read as MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS and will be refused in v0.17.0")
 }
 
 func pemEncodeCert(t *testing.T, cert *x509.Certificate) []byte {
@@ -424,22 +428,7 @@ func pemEncodeCert(t *testing.T, cert *x509.Certificate) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
 }
 
-func TestNewHandlerUnreadableDexCAFile(t *testing.T) {
-	cfg := Config{
-		Issuer:          testMCPIssuer,
-		DexIssuerURL:    testDexIssuer,
-		DexClientID:     "mcp-prometheus",
-		DexClientSecret: testSecret,
-		RedirectURL:     testMCPIssuer + "/oauth/callback",
-		DexCAFile:       filepath.Join(t.TempDir(), "absent.crt"),
-	}
-	if _, _, err := NewHandler(t.Context(), cfg, nil, slog.Default()); err == nil {
-		t.Error("expected error for unreadable DEX_CA_FILE")
-	}
-}
-
 func TestPrivateIPJWKSFromEnv(t *testing.T) {
-	const envFalse = "false"
 	const canonicalName = "MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS"
 	const obsoleteName = "MCP_OAUTH_ALLOW_PRIVATE_URLS"
 	const aliasName = "OAUTH_ALLOW_PRIVATE_URLS"

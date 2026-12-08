@@ -115,46 +115,78 @@ All configuration is via environment variables.
 
 ### OAuth 2.1
 
+[mcp-oauth][mcp-oauth]'s `oauthconfig.SettingsFromEnv` reads the OAuth settings, so every
+`OAUTH_*` variable it documents applies. Secrets can also be read from a file named by the
+variable plus `_FILE`. The ones mcp-prometheus uses:
+
 | Variable | Default | Description |
 |---|---|---|
-| `MCP_OAUTH_ISSUER` | **required** | Public base URL of this server (e.g. `https://mcp.example.com`) |
-| `MCP_OAUTH_ENCRYPTION_KEY` | — | 32-byte AES-256-GCM key for token encryption, base64 (`openssl rand -base64 32`) or hex (`openssl rand -hex 32`) |
-| `MCP_OAUTH_PROVIDER` | `dex` | Identity provider: `dex` or `google` (see the provider tables below) |
-| `OAUTH_REDIRECT_URL` | **required** | Callback URL registered at the provider (e.g. `https://mcp.example.com/oauth/callback`). The legacy `DEX_REDIRECT_URL` is still honoured when this is unset |
-| `MCP_OAUTH_ALLOW_PUBLIC_REGISTRATION` | `false` | Allow unauthenticated dynamic client registration (dev/MCP Inspector only) |
-| `MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS` | — | Comma-separated hosts, other than the issuer's own, whose JWKS may resolve to a private address (see [below](#private-address-jwks-fetching)) |
-| `MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS` | `false` | Deprecated, no effect (see [below](#private-address-jwks-fetching)); logs a warning when `true` |
+| `OAUTH_ISSUER` | **required** | Public base URL of this server (e.g. `https://mcp.example.com`) |
+| `OAUTH_ENCRYPTION_KEY` | — | 32-byte AES-256-GCM key for token encryption, base64 (`openssl rand -base64 32`) or hex (`openssl rand -hex 32`) |
+| `OAUTH_PROVIDER` | `dex` | Identity provider: `dex` or `google` (see the provider tables below) |
+| `OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION` | `false` | Allow unauthenticated dynamic client registration (dev/MCP Inspector only) |
+| `OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS` | — | Comma-separated hosts, other than the issuer's own, whose JWKS may resolve to a private address (see [below](#private-address-jwks-fetching)) |
 | `OAUTH_TRUSTED_AUDIENCES` | — | Comma-separated client IDs trusted for SSO token forwarding |
 | `OAUTH_TRUSTED_ISSUERS` | — | JSON array of issuers whose JWTs are accepted (see [Access tokens from ID-JAGs](docs/id-jag.md)) |
 | `OAUTH_ACCESS_TOKEN_FORMAT` | `opaque` | `opaque` or `jwt`; exchanging ID-JAGs for access tokens requires `jwt` |
+| `OAUTH_ENABLE_CLIENT_ID_METADATA_DOCUMENTS` | `true` | Accept clients identified by the URL of their Client ID Metadata Document |
 | `OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS` | — | JSON array of Client ID Metadata Documents used as configured instead of fetched |
-| `OAUTH_STORAGE` | `memory` | Token storage: `memory` or `valkey` |
-| `VALKEY_URL` | — | Valkey/Redis address (required when `OAUTH_STORAGE=valkey`) |
-| `VALKEY_PASSWORD` | — | Valkey auth password |
-| `VALKEY_TLS_ENABLED` | `false` | Enable TLS for Valkey |
-| `VALKEY_KEY_PREFIX` | `mcp:` | Key namespace prefix |
+| `OAUTH_STORAGE_BACKEND` | `memory` | Token storage: `memory` or `valkey` |
+| `OAUTH_VALKEY_ADDR` | — | Valkey address, `host:port` (required when `OAUTH_STORAGE_BACKEND=valkey`) |
+| `OAUTH_VALKEY_PASSWORD` | — | Valkey auth password |
+| `OAUTH_VALKEY_TLS` | `false` | Enable TLS for Valkey |
+| `OAUTH_VALKEY_KEY_PREFIX` | `mcp:` | Key namespace prefix |
+| `MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS` | `false` | Deprecated, no effect (see [below](#private-address-jwks-fetching)); logs a warning when `true` |
 
-### Dex OIDC provider (`MCP_OAUTH_PROVIDER=dex`)
-
-| Variable | Default | Description |
-|---|---|---|
-| `DEX_ISSUER_URL` | **required** | Dex issuer URL (e.g. `https://dex.mc.example.io`) |
-| `DEX_CLIENT_ID` | **required** | OAuth client ID registered in Dex |
-| `DEX_CLIENT_SECRET` | **required** | OAuth client secret |
-| `DEX_REDIRECT_URL` | — | Legacy alias of `OAUTH_REDIRECT_URL`; used when the latter is unset |
-| `DEX_CA_FILE` | — | PEM CA file verifying TLS for Dex and JWKS endpoints (private-CA installations). Added on top of the system trust store |
-
-### Google provider (`MCP_OAUTH_PROVIDER=google`)
+### Dex OIDC provider (`OAUTH_PROVIDER=dex`)
 
 | Variable | Default | Description |
 |---|---|---|
-| `GOOGLE_CLIENT_ID` | **required** | OAuth client ID of the Google Cloud OAuth client (`….apps.googleusercontent.com`) |
-| `GOOGLE_CLIENT_SECRET` | **required** | OAuth client secret of that client |
+| `OAUTH_DEX_ISSUER_URL` | **required** | Dex issuer URL (e.g. `https://dex.mc.example.io`) |
+| `OAUTH_DEX_CLIENT_ID` | **required** | OAuth client ID registered in Dex |
+| `OAUTH_DEX_CLIENT_SECRET` | **required** | OAuth client secret |
+| `OAUTH_DEX_REDIRECT_URL` | `OAUTH_ISSUER` + `/oauth/callback` | Callback URL registered in Dex |
+| `OAUTH_DEX_CA_FILE` | — | PEM CA file verifying TLS for Dex and JWKS endpoints (private-CA installations). Added on top of the system trust store |
 
-Google's discovery, token and JWKS endpoints are public, so `DEX_CA_FILE` does not
+### Google provider (`OAUTH_PROVIDER=google`)
+
+| Variable | Default | Description |
+|---|---|---|
+| `OAUTH_GOOGLE_CLIENT_ID` | **required** | OAuth client ID of the Google Cloud OAuth client (`….apps.googleusercontent.com`) |
+| `OAUTH_GOOGLE_CLIENT_SECRET` | **required** | OAuth client secret of that client |
+| `OAUTH_GOOGLE_REDIRECT_URL` | **required** | Callback URL registered at Google (e.g. `https://mcp.example.com/oauth/callback`) |
+
+Google's discovery, token and JWKS endpoints are public, so `OAUTH_DEX_CA_FILE` does not
 apply (it is ignored with a warning).
 Google ID tokens carry no `groups` claim: pair this provider with
 [tenancy mode `none`](#none-mode-single-tenant-prometheus) or a static all-users tenant list.
+
+### Deprecated OAuth variable names
+
+Earlier releases read the names below. They are still read, and each one in use logs a
+deprecation warning naming its replacement. Setting a deprecated name and its replacement to
+different values fails startup.
+
+| Deprecated | Replacement |
+|---|---|
+| `MCP_OAUTH_ISSUER` | `OAUTH_ISSUER` |
+| `MCP_OAUTH_ENCRYPTION_KEY` | `OAUTH_ENCRYPTION_KEY` |
+| `MCP_OAUTH_PROVIDER` | `OAUTH_PROVIDER` |
+| `MCP_OAUTH_ALLOW_PUBLIC_REGISTRATION` | `OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION` |
+| `MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS` | `OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS` |
+| `OAUTH_REDIRECT_URL` | `OAUTH_DEX_REDIRECT_URL` or `OAUTH_GOOGLE_REDIRECT_URL` |
+| `DEX_REDIRECT_URL` | `OAUTH_DEX_REDIRECT_URL` or `OAUTH_GOOGLE_REDIRECT_URL`; ignored while either replacement or `OAUTH_REDIRECT_URL` is set |
+| `OAUTH_STORAGE` | `OAUTH_STORAGE_BACKEND` |
+| `VALKEY_URL` | `OAUTH_VALKEY_ADDR` |
+| `VALKEY_PASSWORD` | `OAUTH_VALKEY_PASSWORD` |
+| `VALKEY_TLS_ENABLED` | `OAUTH_VALKEY_TLS` |
+| `VALKEY_KEY_PREFIX` | `OAUTH_VALKEY_KEY_PREFIX` |
+| `DEX_ISSUER_URL` | `OAUTH_DEX_ISSUER_URL` |
+| `DEX_CLIENT_ID` | `OAUTH_DEX_CLIENT_ID` |
+| `DEX_CLIENT_SECRET` | `OAUTH_DEX_CLIENT_SECRET` |
+| `DEX_CA_FILE` | `OAUTH_DEX_CA_FILE` |
+| `GOOGLE_CLIENT_ID` | `OAUTH_GOOGLE_CLIENT_ID` |
+| `GOOGLE_CLIENT_SECRET` | `OAUTH_GOOGLE_CLIENT_SECRET` |
 
 ### Tenancy
 
@@ -198,7 +230,7 @@ OAuth requires `sse` or `streamable-http`.
 ## OAuth 2.1 authentication
 
 MCP Prometheus implements OAuth 2.1 ([RFC 9700][rfc9700]) using [mcp-oauth][mcp-oauth] with the platform's
-identity provider upstream: [Dex][dex] (default) or Google, selected with `MCP_OAUTH_PROVIDER`.
+identity provider upstream: [Dex][dex] (default) or Google, selected with `OAUTH_PROVIDER`.
 The flow, endpoints and token handling are identical for both; only the upstream login and the
 provider-specific environment variables differ.
 
@@ -213,7 +245,7 @@ provider-specific environment variables differ.
 | `/.well-known/oauth-authorization-server` | GET | OAuth server metadata (RFC 8414) |
 | `/.well-known/protected-resources` | GET | Protected resource metadata |
 | `/oauth/authorize` | GET | Authorization endpoint (redirects to the identity provider) |
-| `/oauth/callback` | GET | Identity provider callback (`OAUTH_REDIRECT_URL`) |
+| `/oauth/callback` | GET | Identity provider callback (`OAUTH_DEX_REDIRECT_URL` or `OAUTH_GOOGLE_REDIRECT_URL`) |
 | `/oauth/token` | POST | Token exchange |
 | `/oauth/register` | POST | Dynamic client registration (RFC 7591) |
 | `/oauth/revoke` | POST | Token revocation |
@@ -278,27 +310,27 @@ address. The JWKS URL comes from the configured Dex issuer, never from the token
 verification is still enforced.
 
 When the issuer's discovery document puts `jwks_uri` on another host that resolves to an
-RFC 1918 or RFC 4193 address, list that host in `MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS`
+RFC 1918 or RFC 4193 address, list that host in `OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS`
 (comma-separated; Helm `app.oauth.allowPrivateIPJWKSHosts`). Entries are exact hostnames,
 without port. The issuer host needs no entry. Loopback and link-local addresses stay refused
 for a listed host.
 
 `MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS` and Helm `app.oauth.allowPrivateIPJWKS` are deprecated and
 have no effect; setting them to `true` logs a warning. Use
-`MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS` for a JWKS host other than the issuer's.
+`OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS` for a JWKS host other than the issuer's.
 
 See [migration instructions](docs/private-jwks-migration.md) for obsolete private-URL settings.
 
-### Private CA (DEX_CA_FILE)
+### Private CA (OAUTH_DEX_CA_FILE)
 
 When Dex is served with a certificate from a private/internal CA (e.g. private management
 clusters), TLS verification fails with `x509: certificate signed by unknown authority`.
-Point `DEX_CA_FILE` at a PEM CA file to add that CA on top of the system trust store.
+Point `OAUTH_DEX_CA_FILE` at a PEM CA file to add that CA on top of the system trust store.
 The pool verifies the Dex provider connection (OIDC discovery, code flow, userinfo)
 and the forwarded-ID-token JWKS endpoint.
 
 ```bash
-DEX_CA_FILE=/etc/ssl/certs/dex-ca/ca.crt
+OAUTH_DEX_CA_FILE=/etc/ssl/certs/dex-ca/ca.crt
 ```
 
 In Helm, reference a Secret holding the CA certificate:
@@ -583,14 +615,12 @@ app:
     mode: grafana-organization
 
   env:
-    - name: MCP_OAUTH_ISSUER
+    - name: OAUTH_ISSUER
       value: "https://mcp-prometheus.mc.example.io"
-    - name: DEX_ISSUER_URL
+    - name: OAUTH_DEX_ISSUER_URL
       value: "https://dex.mc.example.io"
-    - name: DEX_CLIENT_ID
+    - name: OAUTH_DEX_CLIENT_ID
       value: "mcp-prometheus"
-    - name: DEX_REDIRECT_URL
-      value: "https://mcp-prometheus.mc.example.io/oauth/callback"
     - name: PROMETHEUS_URL
       value: "http://mimir-gateway.monitoring:8080/prometheus"
 ```
@@ -608,7 +638,7 @@ app:
     redirectURL: "https://mcp-prometheus.example.io/oauth/callback"
     google:
       clientID: "1234567890-abc.apps.googleusercontent.com"   # this server's OAuth client
-    googleClientSecret: "..."   # or existingSecret with key GOOGLE_CLIENT_SECRET
+    googleClientSecret: "..."   # or existingSecret with key OAUTH_GOOGLE_CLIENT_SECRET
     encryptionKey: "..."        # openssl rand -base64 32
     trustedAudiences:
       - "1234567890-platform.apps.googleusercontent.com"       # the platform client muster logs in with
@@ -617,7 +647,7 @@ app:
     mode: none
 
   env:
-    - name: MCP_OAUTH_ISSUER
+    - name: OAUTH_ISSUER
       value: "https://mcp-prometheus.example.io"
     - name: PROMETHEUS_URL
       value: "http://prometheus-operated.monitoring:9090"
@@ -645,7 +675,7 @@ app:
 
 ### Private Dex (internal DNS)
 
-When `DEX_ISSUER_URL` resolves to a private IP:
+When `OAUTH_DEX_ISSUER_URL` resolves to a private IP:
 
 ```yaml
 app:

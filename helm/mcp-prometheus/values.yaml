@@ -192,8 +192,8 @@ app:
     # Enable OAuth 2.1 authentication via the platform identity provider.
     enabled: false
 
-    # Identity provider: dex | google. Rendered as MCP_OAUTH_PROVIDER.
-    #   dex    — Dex OIDC. Set DEX_ISSUER_URL and DEX_CLIENT_ID via app.env,
+    # Identity provider: dex | google. Rendered as OAUTH_PROVIDER.
+    #   dex    — Dex OIDC. Set OAUTH_DEX_ISSUER_URL and OAUTH_DEX_CLIENT_ID via app.env,
     #            the client secret via dexClientSecret (or existingSecret).
     #   google — Google OAuth. Set google.clientID and googleClientSecret
     #            (or existingSecret). Google issues no groups claim, so pair it
@@ -202,21 +202,25 @@ app:
 
     # Public callback URL of this server, e.g.
     # https://mcp-prometheus.example.com/oauth/callback. Rendered as
-    # OAUTH_REDIRECT_URL when set. Leave empty to keep providing
-    # DEX_REDIRECT_URL via app.env (legacy name, still honoured).
+    # OAUTH_DEX_REDIRECT_URL or OAUTH_GOOGLE_REDIRECT_URL when set. With dex it
+    # defaults to OAUTH_ISSUER plus /oauth/callback; google requires it. The
+    # deprecated DEX_REDIRECT_URL in app.env is still read when this is empty.
     redirectURL: ""
 
     # Google OAuth client (provider: google). The client ID is not secret and is
-    # rendered as the GOOGLE_CLIENT_ID env var.
+    # rendered as the OAUTH_GOOGLE_CLIENT_ID env var.
     google:
       clientID: ""
 
     # Reference an existing Secret instead of creating one.
     # When set, app.oauth.dexClientSecret, app.oauth.googleClientSecret and
     # app.oauth.encryptionKey are ignored. The Secret must contain the keys:
-    #   DEX_CLIENT_SECRET     (provider dex)    or
-    #   GOOGLE_CLIENT_SECRET  (provider google),
-    #   MCP_OAUTH_ENCRYPTION_KEY, and optionally VALKEY_PASSWORD.
+    #   OAUTH_DEX_CLIENT_SECRET     (provider dex)    or
+    #   OAUTH_GOOGLE_CLIENT_SECRET  (provider google),
+    #   OAUTH_ENCRYPTION_KEY, and optionally OAUTH_VALKEY_PASSWORD.
+    # The deprecated keys DEX_CLIENT_SECRET, GOOGLE_CLIENT_SECRET,
+    # MCP_OAUTH_ENCRYPTION_KEY and VALKEY_PASSWORD are still read, with a
+    # warning; a key set under both names must hold the same value.
     # The server reads the Secret at start and never again; see
     # existingSecretChecksum for how a rotation reaches it.
     existingSecret: ""
@@ -231,11 +235,11 @@ app:
     existingSecretChecksum: ""
 
     # Dex OAuth client secret (provider: dex; stored in a chart-created Secret
-    # under the key DEX_CLIENT_SECRET)
+    # under the key OAUTH_DEX_CLIENT_SECRET)
     dexClientSecret: ""
 
     # Google OAuth client secret (provider: google; stored in a chart-created
-    # Secret under the key GOOGLE_CLIENT_SECRET)
+    # Secret under the key OAUTH_GOOGLE_CLIENT_SECRET)
     googleClientSecret: ""
 
     # AES-256-GCM encryption key for token storage: 32 random bytes,
@@ -257,7 +261,7 @@ app:
     # on another host. Exact hostnames, no port. The issuer host needs no entry.
     # Loopback and link-local stay refused.
     allowPrivateIPJWKSHosts: []  # @schema item: string
-    # -- Deprecated, no effect. Refused from v0.14.0.
+    # -- Deprecated, no effect. Refused from v0.17.0.
     allowPrivateURLs: false  # @schema deprecated: true
 
     # Secret holding a PEM CA certificate used to verify TLS for Dex and JWKS
@@ -275,11 +279,12 @@ app:
       valkey:
         # Valkey address, host:port (required when type is "valkey")
         url: ""
-        # Password, stored in the chart-rendered OAuth Secret as VALKEY_PASSWORD
+        # Password, stored in the chart-rendered OAuth Secret as OAUTH_VALKEY_PASSWORD
         password: ""
         # Existing Secret with the Valkey password, e.g. the Secret the Valkey
         # deployment reads its ACL users from. Takes precedence over password
-        # and over a VALKEY_PASSWORD key in app.oauth.existingSecret.
+        # and over an OAUTH_VALKEY_PASSWORD or VALKEY_PASSWORD key in
+        # app.oauth.existingSecret.
         existingSecret: ""
         # Key of the password in existingSecret
         secretKeyPassword: "valkey-password"
@@ -396,18 +401,16 @@ app:
     # - name: OTEL_SERVICE_NAME
     #   value: "mcp-prometheus"
     # OAuth non-secret env vars (when app.oauth.enabled: true)
-    # - name: MCP_OAUTH_ISSUER
+    # - name: OAUTH_ISSUER
     #   value: "https://mcp-prometheus.example.com"
-    # - name: OAUTH_STORAGE
+    # - name: OAUTH_STORAGE_BACKEND
     #   value: "memory"
     # Provider dex (app.oauth.provider: dex):
-    # - name: DEX_ISSUER_URL
+    # - name: OAUTH_DEX_ISSUER_URL
     #   value: "https://dex.example.com"
-    # - name: DEX_CLIENT_ID
+    # - name: OAUTH_DEX_CLIENT_ID
     #   value: "mcp-prometheus"
-    # Callback URL: prefer app.oauth.redirectURL; the legacy env var still works:
-    # - name: DEX_REDIRECT_URL
-    #   value: "https://mcp-prometheus.example.com/oauth/callback"
+    # Callback URL: app.oauth.redirectURL, or OAUTH_ISSUER plus /oauth/callback.
 
 # Gateway API HTTPRoute configuration.
 # Use this instead of (or alongside) ingress when your cluster uses

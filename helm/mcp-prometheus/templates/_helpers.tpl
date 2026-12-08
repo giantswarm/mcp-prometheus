@@ -100,13 +100,13 @@ annotation, so the server rolls when one of them changes.
 */}}
 {{- define "mcp-prometheus.oauthSecretData" -}}
 {{- if eq (include "mcp-prometheus.oauthProvider" .) "google" -}}
-GOOGLE_CLIENT_SECRET: {{ .Values.app.oauth.googleClientSecret | b64enc | quote }}
+OAUTH_GOOGLE_CLIENT_SECRET: {{ .Values.app.oauth.googleClientSecret | b64enc | quote }}
 {{- else -}}
-DEX_CLIENT_SECRET: {{ .Values.app.oauth.dexClientSecret | b64enc | quote }}
+OAUTH_DEX_CLIENT_SECRET: {{ .Values.app.oauth.dexClientSecret | b64enc | quote }}
 {{- end }}
-MCP_OAUTH_ENCRYPTION_KEY: {{ .Values.app.oauth.encryptionKey | b64enc | quote }}
+OAUTH_ENCRYPTION_KEY: {{ .Values.app.oauth.encryptionKey | b64enc | quote }}
 {{- if .Values.app.oauth.storage.valkey.password }}
-VALKEY_PASSWORD: {{ .Values.app.oauth.storage.valkey.password | b64enc | quote }}
+OAUTH_VALKEY_PASSWORD: {{ .Values.app.oauth.storage.valkey.password | b64enc | quote }}
 {{- end }}
 {{- end }}
 
