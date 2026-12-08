@@ -115,7 +115,7 @@ All configuration is via environment variables.
 
 ### OAuth 2.1
 
-[mcp-oauth][mcp-oauth]'s `oauthconfig.SettingsFromEnv` reads the OAuth settings, so every
+[mcp-oauth][mcp-oauth]'s `oauthconfig` reads the OAuth settings, so every
 `OAUTH_*` variable it documents applies. Secrets can also be read from a file named by the
 variable plus `_FILE`. The ones mcp-prometheus uses:
 

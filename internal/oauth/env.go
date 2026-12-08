@@ -87,12 +87,11 @@ func normalizeStorage(value string) string {
 	return "memory"
 }
 
-// oauthEnvironment returns the OAUTH_* variables to set before
-// oauthconfig.SettingsFromEnv reads the environment: the value of each
-// deprecated name under its replacement, then mcp-prometheus's defaults (the
-// dex provider and Client ID Metadata Documents on). An empty variable counts
-// as unset; a replacement set directly or through its _FILE variant wins over
-// its deprecated name. The second result lists the deprecated names in use.
+// oauthEnvironment returns the OAUTH_* variables that oauthconfig.SettingsFromLookup
+// reads before the environment: the value of each deprecated name under its
+// replacement, then mcp-prometheus's defaults (the dex provider and Client ID
+// Metadata Documents on). An empty variable counts as unset; a replacement set
+// directly or through its _FILE variant wins over its deprecated name. The second result lists the deprecated names in use.
 func oauthEnvironment(getenv func(string) string) (map[string]string, []deprecatedUse) {
 	set := map[string]string{}
 	var used []deprecatedUse
@@ -142,10 +141,10 @@ func oauthEnvironment(getenv func(string) string) (map[string]string, []deprecat
 	return set, used
 }
 
-// SettingsFromEnv reads the OAuth settings with oauthconfig.SettingsFromEnv
+// SettingsFromEnv reads the OAuth settings with oauthconfig.SettingsFromLookup
 // from mcp-oauth's OAUTH_* variables, also accepting the deprecated
 // mcp-prometheus names in deprecatedNames, and applies mcp-prometheus's
-// defaults. The process environment is left as it was found.
+// defaults. The process environment is not changed.
 func SettingsFromEnv(logger *slog.Logger) (oauthconfig.Settings, error) {
 	allowPrivateIPJWKS, deprecatedPrivateURLsEnv, err := privateIPJWKSFromEnv()
 	if err != nil {
@@ -159,10 +158,16 @@ func SettingsFromEnv(logger *slog.Logger) (oauthconfig.Settings, error) {
 		}
 		logger.Warn(message, "env_var", use.Name, "replacement", use.Replacement)
 	}
-	caFile := cmp.Or(set[envDexCAFile], os.Getenv(envDexCAFile))
-	settings, err := settingsWithEnvironment(set)
+	lookup := func(name string) (string, bool) {
+		if value, ok := set[name]; ok {
+			return value, true
+		}
+		return os.LookupEnv(name)
+	}
+	caFile, _ := lookup(envDexCAFile)
+	settings, err := oauthconfig.SettingsFromLookup("OAUTH_", lookup)
 	if err != nil {
-		return oauthconfig.Settings{}, err
+		return oauthconfig.Settings{}, fmt.Errorf("oauth: %w", err)
 	}
 
 	switch {
@@ -197,30 +202,6 @@ func SettingsFromEnv(logger *slog.Logger) (oauthconfig.Settings, error) {
 
 // encryptionKeyFormat is the OAUTH_ENCRYPTION_KEY format mcp-oauth accepts.
 const encryptionKeyFormat = "32 random bytes, base64-encoded (openssl rand -base64 32) or hex-encoded (openssl rand -hex 32)"
-
-// settingsWithEnvironment sets the variables in set while
-// oauthconfig.SettingsFromEnv reads the environment, then restores them. It
-// runs once at startup, before anything else reads the environment.
-func settingsWithEnvironment(set map[string]string) (oauthconfig.Settings, error) {
-	for name, value := range set {
-		previous, wasSet := os.LookupEnv(name)
-		if err := os.Setenv(name, value); err != nil {
-			return oauthconfig.Settings{}, err
-		}
-		defer func() {
-			if wasSet {
-				_ = os.Setenv(name, previous)
-			} else {
-				_ = os.Unsetenv(name)
-			}
-		}()
-	}
-	settings, err := oauthconfig.SettingsFromEnv()
-	if err != nil {
-		return oauthconfig.Settings{}, fmt.Errorf("oauth: %w", err)
-	}
-	return settings, nil
-}
 
 // privateIPJWKSFromEnv reads MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS and its
 // deprecated aliases; any of them set to true permits private JWKS addresses.

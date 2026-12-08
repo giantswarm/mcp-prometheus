@@ -66,7 +66,7 @@ Environment Variables:
   ALERTMANAGER_URL    - Optional: Alertmanager base URL for get_alertmanager_alerts
                         (Mimir: http://mimir-gateway.mimir/alertmanager); shares the auth above
 
-OAuth 2.1 (when --enable-oauth is set), read by mcp-oauth's oauthconfig.SettingsFromEnv:
+OAuth 2.1 (when --enable-oauth is set), read by mcp-oauth's oauthconfig:
   OAUTH_ISSUER                  - OAuth issuer URL (required)
   OAUTH_ENCRYPTION_KEY          - AES-256-GCM key for token encryption (32 bytes, base64 or hex)
   OAUTH_PROVIDER                - Identity provider: dex (default) or google
