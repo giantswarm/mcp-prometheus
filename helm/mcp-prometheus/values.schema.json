@@ -5700,26 +5700,17 @@
         },
         "gatewayAPI": {
             "type": "object",
-            "description": "Deprecated: use httpRoute for the route. backendTrafficPolicy stays here.",
+            "description": "Deprecated: use httpRoute.",
             "additionalProperties": false,
             "properties": {
                 "backendTrafficPolicy": {
                     "type": "object",
+                    "description": "Deprecated, no effect: the route's rule carries the request timeout (httpRoute.rules[].timeouts), so no BackendTrafficPolicy is rendered.",
+                    "deprecated": true,
                     "additionalProperties": false,
                     "properties": {
-                        "annotations": {
-                            "type": "object",
-                            "additionalProperties": true
-                        },
                         "enabled": {
                             "type": "boolean"
-                        },
-                        "labels": {
-                            "type": "object",
-                            "additionalProperties": true
-                        },
-                        "timeout": {
-                            "type": "string"
                         }
                     }
                 },

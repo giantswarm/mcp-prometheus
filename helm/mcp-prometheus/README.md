@@ -79,7 +79,9 @@ again, so a rotated credential reaches it only with a new pod:
 | autoscaling.targetCPUUtilizationPercentage | int | `80` |  |
 | observability | object | `{}` |  |
 | oauth | object | `{}` |  |
-| httpRoute | object | `{}` |  |
+| httpRoute.rules[0].matches[0].path.type | string | `"PathPrefix"` |  |
+| httpRoute.rules[0].matches[0].path.value | string | `"/"` |  |
+| httpRoute.rules[0].timeouts.request | string | `"0s"` |  |
 | ciliumNetworkPolicy.enabled | bool | `true` |  |
 | ciliumNetworkPolicy.ingress | list | `[]` |  |
 | ciliumNetworkPolicy.egress | list | `[]` |  |
@@ -99,6 +101,7 @@ again, so a rotated credential reaches it only with a new pod:
 | app.tenancy.static.tenants | string | `""` |  |
 | app.tenancy.static.groups | object | `{}` |  |
 | app.env | list | `[]` | Deprecated: use extraEnv (the library's). Environment variables of the server, such as the Prometheus and Alertmanager settings below. The OAuth names MCP_OAUTH_ISSUER, DEX_ISSUER_URL, DEX_CLIENT_ID and DEX_REDIRECT_URL (or their OAUTH_* names) are read as oauth.authorizationServer.issuer, openIDProvider.issuer, openIDProvider.client.id and the callback where those are not set, and are not passed on. |
-| gatewayAPI | object | `{"backendTrafficPolicy":{"annotations":{},"enabled":false,"labels":{},"timeout":"0s"},"enabled":false,"httpRoute":{"hostnames":[],"parentRefs":[]}}` | Deprecated: use httpRoute for the route. backendTrafficPolicy stays here. |
+| gatewayAPI | object | `{"backendTrafficPolicy":{"enabled":false},"enabled":false,"httpRoute":{"hostnames":[],"parentRefs":[]}}` | Deprecated: use httpRoute. |
 | gatewayAPI.enabled | bool | `false` | Deprecated: use httpRoute.enabled. |
 | gatewayAPI.httpRoute | object | `{"hostnames":[],"parentRefs":[]}` | Deprecated: use httpRoute.parentRefs and httpRoute.hostnames. |
+| gatewayAPI.backendTrafficPolicy | object | `{"enabled":false}` | Deprecated, no effect: the route's rule carries the request timeout (httpRoute.rules[].timeouts), so no BackendTrafficPolicy is rendered. |

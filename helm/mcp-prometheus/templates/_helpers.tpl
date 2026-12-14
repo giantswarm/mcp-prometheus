@@ -233,6 +233,9 @@ each, for NOTES.txt.
 {{- if .Values.gatewayAPI.enabled }}
 - gatewayAPI.enabled and gatewayAPI.httpRoute: use httpRoute.
 {{- end }}
+{{- if .Values.gatewayAPI.backendTrafficPolicy.enabled }}
+- gatewayAPI.backendTrafficPolicy: no effect, the route's rule carries the request timeout.
+{{- end }}
 {{- if or (not .Values.monitoring.enabled) .Values.monitoring.serviceMonitor.enabled .Values.monitoring.serviceMonitor.labels }}
 - monitoring: use observability.metrics.
 {{- end }}

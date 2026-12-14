@@ -26,6 +26,7 @@ release sets. The next release removes them.
 | `app.oauth.trustedAudiences` | `extraEnv` `OAUTH_TRUSTED_AUDIENCES`, while muster forwards the person's ID token |
 | `monitoring.enabled`, `monitoring.serviceMonitor` | `observability.metrics.enabled`, `observability.metrics.serviceMonitor` |
 | `gatewayAPI.enabled`, `gatewayAPI.httpRoute.parentRefs`, `hostnames` | `httpRoute.enabled`, `httpRoute.parentRefs`, `hostnames` |
+| `gatewayAPI.backendTrafficPolicy.enabled` | none: the route's rule carries `timeouts.request: 0s` ([Gateway API HTTPRoute timeouts](https://gateway-api.sigs.k8s.io/api-types/httproute/#timeouts-optional)), so the chart renders no Envoy Gateway BackendTrafficPolicy |
 
 Refused from v0.17.0, since no installation sets them. Set the replacement instead:
 
@@ -43,11 +44,14 @@ Refused from v0.17.0, since no installation sets them. Set the replacement inste
 | `app.oauth.clientIDMetadataDocuments.preRegistered` | `oauth.authorizationServer.clientIDMetadataDocuments.preRegistered` |
 | `app.server.metricsAddr` | `observability.metrics.port` |
 | `gatewayAPI.httpRoute.labels`, `annotations`, `rules` | `httpRoute.labels`, `annotations`, `rules` |
+| `gatewayAPI.backendTrafficPolicy.timeout`, `annotations`, `labels` | `httpRoute.rules[].timeouts` |
 | `ingress` | `httpRoute`, or a route of your own |
 | `service.appProtocol` | none |
 | `ciliumNetworkPolicy.labels`, `annotations` and the `ingress` peer keys (`muster`, `metricsScrapers`, `teleportPeers`, `gatewayPeers`, `additionalPeers`) | the chart writes those rules itself; further rules go into `ciliumNetworkPolicy.ingress` and `egress` as written |
 
-Changed defaults: the Deployment keeps three old ReplicaSets, the container gets an
+Changed defaults: the HTTPRoute's rule disables the request timeout (`timeouts.request: 0s`)
+whether or not a BackendTrafficPolicy was enabled before, since the MCP streams outlive any
+fixed timeout; a `httpRoute.rules` list replaces that rule, timeouts included. The Deployment keeps three old ReplicaSets, the container gets an
 ephemeral-storage request and limit, `GOMEMLIMIT` and `GOGC`, the pod a startup probe, and
 the ServiceMonitor a 60s interval and the `observability.giantswarm.io/tenant: giantswarm`
 label. The credentials are mounted as files under `/etc/mcp-oauth` instead of environment

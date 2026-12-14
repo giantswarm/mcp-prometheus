@@ -1,4 +1,4 @@
-# The Deployment, Service, HTTPRoute, ServiceMonitor and BackendTrafficPolicy
+# The Deployment, Service, HTTPRoute and ServiceMonitor
 # helm-mcp-lib renders for mcp-prometheus, and the deprecated keys read into
 # them.
 #
@@ -10,7 +10,7 @@ templates:
   - templates/service.yaml
   - templates/httproute.yaml
   - templates/servicemonitor.yaml
-  - templates/backendtrafficpolicy.yaml
+  - templates/oauth-secret.yaml
 release:
   name: mcp-prometheus
   namespace: mcp-prometheus
@@ -134,34 +134,46 @@ tests:
           value:
             matches:
               - path: {type: PathPrefix, value: /}
+            timeouts: {request: 0s}
             backendRefs:
               - {name: mcp-prometheus, port: 8080}
-      - template: templates/backendtrafficpolicy.yaml
-        equal:
-          path: spec.targetRefs[0].name
-          value: mcp-prometheus
 
-  - it: renders the route and its BackendTrafficPolicy from httpRoute
+  - it: disables the route's request timeout, which the MCP streams outlive
     set:
       httpRoute.enabled: true
       httpRoute.parentRefs: [{name: giantswarm-default, namespace: envoy-gateway-system}]
-      gatewayAPI.backendTrafficPolicy.enabled: true
     asserts:
       - template: templates/httproute.yaml
         equal:
-          path: spec.rules[0].matches
+          path: spec.rules
           value:
-            - path: {type: PathPrefix, value: /}
-      - template: templates/backendtrafficpolicy.yaml
-        hasDocuments:
-          count: 1
+            - matches:
+                - path: {type: PathPrefix, value: /}
+              timeouts: {request: 0s}
+              backendRefs:
+                - {name: mcp-prometheus, port: 8080}
+
+  - it: replaces the rules, timeouts included, with httpRoute.rules
+    set:
+      httpRoute.enabled: true
+      httpRoute.parentRefs: [{name: giantswarm-default, namespace: envoy-gateway-system}]
+      httpRoute.rules:
+        - matches: [{path: {type: PathPrefix, value: /mcp}}]
+          timeouts: {request: 1h}
+    asserts:
+      - template: templates/httproute.yaml
+        equal:
+          path: spec.rules
+          value:
+            - matches:
+                - path: {type: PathPrefix, value: /mcp}
+              timeouts: {request: 1h}
+              backendRefs:
+                - {name: mcp-prometheus, port: 8080}
 
   - it: renders no route by default
     asserts:
       - template: templates/httproute.yaml
-        hasDocuments:
-          count: 0
-      - template: templates/backendtrafficpolicy.yaml
         hasDocuments:
           count: 0
 
@@ -192,9 +204,14 @@ tests:
     set:
       httpRoute.enabled: true
       httpRoute.parentRefs: [{name: giantswarm-default, namespace: envoy-gateway-system}]
-      gatewayAPI.backendTrafficPolicy.enabled: true
+      app.oauth.enabled: true
+      app.oauth.dexClientSecret: dex-secret
+      app.oauth.encryptionKey: encryption-key
+      oauth.authorizationServer.issuer: https://mcp-prometheus.example.com
+      oauth.authorizationServer.openIDProvider.issuer: https://dex.example.com
+      oauth.authorizationServer.openIDProvider.client.id: mcp-prometheus
     asserts:
-      - template: templates/backendtrafficpolicy.yaml
+      - template: templates/oauth-secret.yaml
         equal:
           path: metadata.labels
           value:

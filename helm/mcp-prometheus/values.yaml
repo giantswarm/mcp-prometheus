@@ -79,7 +79,17 @@ observability: {}  # @schema hidden: true
 oauth: {}  # @schema hidden: true
 
 # The HTTPRoute of the server's public hostname (the library's httpRoute.*).
-httpRoute: {}  # @schema hidden: true
+# Its rule sets the Gateway API request timeout to 0s, which disables it: the
+# MCP streams outlive any fixed timeout, and Envoy Gateway's default of 15s
+# ends them. A rules list set here replaces this one, timeouts included.
+httpRoute:  # @schema hidden: true
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      timeouts:
+        request: "0s"
 
 # The CiliumNetworkPolicy (the library's ciliumNetworkPolicy.*). The chart
 # writes the rules mcp-prometheus needs; ingress and egress add further rules
@@ -248,7 +258,7 @@ app:
     #   value: "http://otel-collector:4318"
     # - name: OTEL_SERVICE_NAME
     #   value: "mcp-prometheus"
-# -- Deprecated: use httpRoute for the route. backendTrafficPolicy stays here.
+# -- Deprecated: use httpRoute.
 gatewayAPI:
   # -- Deprecated: use httpRoute.enabled.
   enabled: false  # @schema deprecated: true
@@ -256,13 +266,7 @@ gatewayAPI:
   httpRoute:  # @schema deprecated: true
     parentRefs: []  # @schema item: object; itemAdditionalProperties: true
     hostnames: []  # @schema item: string
-
-  # BackendTrafficPolicy of the HTTPRoute (Envoy Gateway). Rendered while the
-  # route is on (httpRoute.enabled).
-  backendTrafficPolicy:
+  # -- Deprecated, no effect: the route's rule carries the request timeout
+  # (httpRoute.rules[].timeouts), so no BackendTrafficPolicy is rendered.
+  backendTrafficPolicy:  # @schema deprecated: true
     enabled: false
-    # Request timeout. "0s" disables it, which the long-lived MCP streams
-    # need: Envoy Gateway's default of 15s ends them.
-    timeout: "0s"
-    annotations: {}  # @schema additionalProperties: true
-    labels: {}  # @schema additionalProperties: true
