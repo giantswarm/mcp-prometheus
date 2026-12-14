@@ -33,15 +33,13 @@ func setIDJAGEnv(t *testing.T, accessTokenFormat string) {
 	caFile := filepath.Join(t.TempDir(), "ca.crt")
 	require.NoError(t, os.WriteFile(caFile, pemEncodeCert(t, tlsServer.Certificate()), 0o600))
 
-	issuers, err := json.Marshal([]map[string]any{{
-		"issuer":                 testIdPIssuer,
-		"jwksURI":                testIdPIssuer + "/keys",
-		"audiences":              []string{testMCPIssuer + "/mcp"},
-		"caFile":                 caFile,
-		"idPAuthorizationServer": true,
+	servers, err := json.Marshal([]map[string]string{{
+		"issuer":  testIdPIssuer,
+		"jwksURI": testIdPIssuer + "/keys",
+		"caFile":  caFile,
 	}})
 	require.NoError(t, err)
-	t.Setenv("OAUTH_TRUSTED_ISSUERS", string(issuers))
+	t.Setenv("OAUTH_IDP_AUTHORIZATION_SERVERS", string(servers))
 	t.Setenv("OAUTH_ACCESS_TOKEN_FORMAT", accessTokenFormat)
 	t.Setenv("OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS", idJAGClientIDMetadataDocument(t))
 }
@@ -72,9 +70,8 @@ func TestSettingsFromEnvReadsIDJAGSettings(t *testing.T) {
 	settings, err := SettingsFromEnv(discardLogger)
 	require.NoError(t, err)
 	require.True(t, settings.Server.IsJWTAccessTokenFormat())
-	require.Len(t, settings.TrustedIssuers, 1)
-	require.Equal(t, testIdPIssuer, settings.TrustedIssuers[0].Issuer)
-	require.True(t, settings.TrustedIssuers[0].IdPAuthorizationServer)
+	require.Len(t, settings.IdPAuthorizationServers, 1)
+	require.Equal(t, testIdPIssuer, settings.IdPAuthorizationServers[0].Issuer)
 	documents := settings.Server.PreRegisteredClientIDMetadataDocuments
 	require.Len(t, documents, 1)
 	require.Equal(t, testIDJAGClientID, documents[0].ClientID)
