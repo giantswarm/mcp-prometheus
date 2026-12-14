@@ -1,6 +1,8 @@
 module github.com/giantswarm/mcp-prometheus
 
-go 1.27.5
+go 1.27.0
+
+toolchain go1.27.5
 
 require (
 	github.com/giantswarm/go-selfupdate v1.7.7
