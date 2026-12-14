@@ -105,3 +105,8 @@
    - Project: https://github.com/giantswarm/mcp-prometheus
    - Documentation: https://github.com/giantswarm/mcp-prometheus/blob/main/README.md
    - Helm Chart README: https://github.com/giantswarm/mcp-prometheus/blob/main/helm/mcp-prometheus/README.md
+{{- with include "mcp-prometheus.deprecations" . }}
+
+Deprecated values in use (removed in the next release):
+{{- . }}
+{{- end }}

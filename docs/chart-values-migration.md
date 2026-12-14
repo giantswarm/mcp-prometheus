@@ -1,0 +1,53 @@
+# Chart values migration to helm-mcp-lib
+
+From v0.17.0 the chart renders its objects with the
+[helm-mcp-lib](https://github.com/giantswarm/helm-mcp-lib) library chart. Its values
+schema documents the keys below. The deprecated keys still work in this release: each is
+read only where its replacement is not set, and NOTES.txt lists the deprecated keys a
+release sets. The next release removes them.
+
+| Deprecated key | Replacement |
+|---|---|
+| `app.oauth.enabled` | `oauth.enabled` |
+| `app.oauth.provider` | `oauth.authorizationServer.openIDProvider.type` |
+| `app.env` `MCP_OAUTH_ISSUER` (`OAUTH_ISSUER`) | `oauth.authorizationServer.issuer` |
+| `app.env` `DEX_ISSUER_URL` (`OAUTH_DEX_ISSUER_URL`) | `oauth.authorizationServer.openIDProvider.issuer` |
+| `app.env` `DEX_CLIENT_ID` (`OAUTH_DEX_CLIENT_ID`), `app.oauth.google.clientID` | `oauth.authorizationServer.openIDProvider.client.id` |
+| `app.env` `DEX_REDIRECT_URL`, `app.oauth.redirectURL` | none: the callback is the issuer plus `/oauth/callback` |
+| `app.oauth.existingSecret` | `oauth.authorizationServer.openIDProvider.client.secretKeyRef` and `oauth.encryptionKey.secretKeyRef`, each with its Secret's name and key |
+| `app.oauth.dexClientSecret`, `googleClientSecret`, `encryptionKey` | a Secret of your own, referenced as above; without `oauth.encryptionKey.secretKeyRef` the chart generates the key and keeps it across upgrades |
+| `app.oauth.dexCASecret` | `oauth.authorizationServer.openIDProvider.certificateAuthority.secretKeyRef` |
+| `app.oauth.allowPublicRegistration` | `oauth.authorizationServer.dynamicClientRegistration` |
+| `app.oauth.accessTokenFormat` | `oauth.authorizationServer.accessTokenFormat` |
+| `app.oauth.resourceServer.trustedIssuers` | `oauth.resourceServer.trustedIssuers` |
+| `app.oauth.resourceServer.trustedIssuers[].idPAuthorizationServer` | an entry in `oauth.authorizationServer.idPAuthorizationServers`, and a `trustedIssuers` entry only where the issuer's bearer tokens must be accepted too ([ID-JAG](id-jag.md)) |
+| `app.oauth.clientIDMetadataDocuments.preRegistered` | `oauth.authorizationServer.clientIDMetadataDocuments.preRegistered` |
+| `app.oauth.storage.type` | `oauth.authorizationServer.storage.type` |
+| `app.oauth.storage.valkey.url`, `tlsEnabled` | `oauth.authorizationServer.storage.valkey.address`, `tls` |
+| `app.oauth.storage.valkey.existingSecret`, `secretKeyPassword`, `password` | `oauth.authorizationServer.storage.valkey.password.secretKeyRef` |
+| `app.oauth.storage.valkey.keyPrefix` | `extraEnv` `OAUTH_VALKEY_KEY_PREFIX`; mcp-oauth's default is `mcp:` |
+| `app.oauth.trustedAudiences` | `extraEnv` `OAUTH_TRUSTED_AUDIENCES`, while muster forwards the person's token |
+| `app.oauth.allowPrivateIPJWKSHosts` | the issuer entry's `allowPrivateIPJWKSHosts`, or `extraEnv` `OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS` |
+| `app.oauth.existingSecretChecksum` | `podAnnotations` |
+| `app.server.metricsAddr` | `observability.metrics.port` |
+| `monitoring.enabled`, `monitoring.serviceMonitor` | `observability.metrics.enabled`, `observability.metrics.serviceMonitor` |
+| `gatewayAPI.enabled`, `gatewayAPI.httpRoute` | `httpRoute` |
+| `ingress` | `httpRoute`, or a route of your own |
+
+Refused from v0.17.0, since no installation set them:
+
+- `app.oauth.allowPrivateURLs` ([private JWKS](private-jwks-migration.md));
+- `service.appProtocol`;
+- `ciliumNetworkPolicy.labels`, `annotations` and the `ingress` peer keys (`muster`,
+  `metricsScrapers`, `teleportPeers`, `gatewayPeers`, `additionalPeers`): the chart writes
+  those rules itself, and further rules go into `ciliumNetworkPolicy.ingress` and `egress`
+  as written.
+
+Changed defaults: the Deployment keeps three old ReplicaSets, the container gets an
+ephemeral-storage request and limit, `GOMEMLIMIT` and `GOGC`, the pod a startup probe, and
+the ServiceMonitor a 60s interval and the `observability.giantswarm.io/tenant: giantswarm`
+label. The credentials are mounted as files under `/etc/mcp-oauth` instead of environment
+variables, and the CiliumNetworkPolicy allows DNS through Cilium's DNS proxy. With OAuth on,
+`oauth.resourceServer.requireResourceAccessTokens` false (this chart's default while muster
+forwards the person's token) and no trusted issuers, the library lists the OpenID Provider
+as a trusted issuer of ID tokens issued to this server's own client ID.

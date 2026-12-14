@@ -26,33 +26,36 @@ identifier as the `resource`, and the token endpoint refuses any other.
 
 Helm values are in brackets.
 
-1. `OAUTH_TRUSTED_ISSUERS` (`app.oauth.resourceServer.trustedIssuers`): an entry for the
-   IdP with `idPAuthorizationServer: true` and its `jwksURI`. `audiences` is required by
-   the entry format. It lists the `aud` values the server accepts in the issuer's bearer
-   tokens, not in its ID-JAGs, so set it to the resource identifier. A private CA goes in
-   `certificateAuthority` (`caFile` outside Helm). Any OpenID Provider that issues
-   ID-JAGs works.
-2. `OAUTH_ACCESS_TOKEN_FORMAT=jwt` (`app.oauth.accessTokenFormat`). The signing key is
-   derived from `OAUTH_ENCRYPTION_KEY`, so every replica signs alike.
+1. `OAUTH_IDP_AUTHORIZATION_SERVERS` (`oauth.authorizationServer.idPAuthorizationServers`):
+   an entry for the IdP with its `issuer`. The JWKS URI is read from the issuer's metadata
+   unless `jwksURI` is set. A private CA goes in `certificateAuthority` (`caFile` outside
+   Helm). The server accepts the IdP's ID-JAGs at its token endpoint and none of its other
+   tokens as bearer tokens; list the issuer in `OAUTH_TRUSTED_ISSUERS`
+   (`oauth.resourceServer.trustedIssuers`) as well only where it must also accept those.
+   Any OpenID Provider that issues ID-JAGs works.
+2. `OAUTH_ACCESS_TOKEN_FORMAT=jwt` (`oauth.authorizationServer.accessTokenFormat`). The
+   signing key is derived from `OAUTH_ENCRYPTION_KEY`, so every replica signs alike.
 3. The client authenticates with `private_key_jwt`. Its client ID is the HTTPS URL of its
    Client ID Metadata Document. The server fetches the document, or uses a copy pinned in
    `OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS`
-   (`app.oauth.clientIDMetadataDocuments.preRegistered`) where it cannot reach the
-   document's host.
+   (`oauth.authorizationServer.clientIDMetadataDocuments.preRegistered`) where it cannot
+   reach the document's host.
 
 ```yaml
-app:
-  oauth:
+oauth:
+  enabled: true
+  authorizationServer:
     accessTokenFormat: jwt
-    resourceServer:
-      trustedIssuers:
-        - issuer: https://dex.example.com
-          jwksURI: https://dex.example.com/keys
-          audiences: [https://mcp-prometheus.example.com/mcp]
-          idPAuthorizationServer: true
-          certificateAuthority:
-            secretKeyRef: {name: dex-ca, key: ca.crt}
+    idPAuthorizationServers:
+      - issuer: https://dex.example.com
+        certificateAuthority:
+          secretKeyRef: {name: dex-ca, key: ca.crt}
 ```
+
+The deprecated `app.oauth.resourceServer.trustedIssuers[].idPAuthorizationServer: true`
+still works for one release: the chart renders the entry both as an IdP Authorization
+Server and as a trusted issuer, which accepts the IdP's bearer tokens with the entry's
+`audiences` as well.
 
 The IdP decides which client may get an ID-JAG for this server and with which claims. With
 Dex, that is the client's `idJAGPolicies` (`allowedAudiences`, `audienceClientIDs`,

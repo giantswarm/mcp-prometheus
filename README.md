@@ -312,12 +312,12 @@ verification is still enforced.
 
 When the issuer's discovery document puts `jwks_uri` on another host that resolves to an
 RFC 1918 or RFC 4193 address, list that host in `OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS`
-(comma-separated; Helm `app.oauth.allowPrivateIPJWKSHosts`). Entries are exact hostnames,
+(comma-separated; Helm: the issuer entry's `allowPrivateIPJWKSHosts`, or `extraEnv`). Entries are exact hostnames,
 without port. The issuer host needs no entry. Loopback and link-local addresses stay refused
 for a listed host.
 
-`MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS` and Helm `app.oauth.allowPrivateIPJWKS` are deprecated and
-have no effect; setting them to `true` logs a warning. Use
+`MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS` is deprecated and has no effect; setting it to `true` logs a
+warning. The chart no longer renders it from `app.oauth.allowPrivateIPJWKS`. Use
 `OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS` for a JWKS host other than the issuer's.
 
 See [migration instructions](docs/private-jwks-migration.md) for obsolete private-URL settings.
@@ -567,17 +567,21 @@ Large query results are automatically truncated with guidance for the AI to refi
 
 ### Ingress callers
 
-The chart's CiliumNetworkPolicy admits only these callers; a direct call from any other pod is dropped, so it cannot skip muster's sign-in, audit trail and per-user authorization. Dropping one cuts that path off, so each has a render test (`helm/mcp-prometheus/tests/ciliumnetworkpolicy_test.yaml`).
+The chart's CiliumNetworkPolicy (helm-mcp-lib's, with the rules below written by the chart) admits only these callers; a direct call from any other pod is dropped, so it cannot skip muster's sign-in, audit trail and per-user authorization. Dropping one cuts that path off, so each has a render test (`helm/mcp-prometheus/tests/ciliumnetworkpolicy_test.yaml`).
 
-| Caller | Port | Admitted by | Why |
+| Caller | Port | Admitted | Why |
 |---|---|---|---|
-| muster (`agent-platform`) | server | `ciliumNetworkPolicy.ingress.muster` | The client of this server: it signs users in and forwards their calls. |
-| teleport-kube-agent (`kube-system`) | server | `ciliumNetworkPolicy.ingress.teleportPeers` | A muster on another cluster reaches this server through Teleport application access, and its calls arrive from the agent. |
-| the Gateway's proxies (`envoy-gateway-system`) | server | `ciliumNetworkPolicy.ingress.gatewayPeers`, while `gatewayAPI.enabled` | They carry the HTTPRoute's traffic to the server. |
-| alloy-metrics (`kube-system`) | metrics | `ciliumNetworkPolicy.ingress.metricsScrapers`, while `monitoring.enabled` | It scrapes the metrics endpoint. |
-| the kubelet (host entity) | all | always | Liveness and readiness probes. |
+| muster (`agent-platform`) | http | always | The client of this server: it signs users in and forwards their calls. |
+| teleport-kube-agent (`kube-system`) | http | always | A muster on another cluster reaches this server through Teleport application access, and its calls arrive from the agent. |
+| the Gateway's proxies (`envoy-gateway-system`) | http | while `httpRoute.enabled` | They carry the HTTPRoute's traffic to the server. |
+| alloy-metrics (`kube-system`) | metrics | while `observability.metrics.enabled` | It scrapes the metrics endpoint. |
+| the kubelet (host and remote-node entities) | http, metrics | always | Liveness, readiness and startup probes. |
 
-Further clients on the server port go into `ciliumNetworkPolicy.ingress.additionalPeers`.
+Further rules go into `ciliumNetworkPolicy.ingress` and `ciliumNetworkPolicy.egress`, each item a CiliumNetworkPolicy rule as written.
+
+### Chart values
+
+The chart renders its objects with the [helm-mcp-lib](https://github.com/giantswarm/helm-mcp-lib) library chart, and its OAuth settings are the library's `oauth` values. The keys of earlier releases still work for one release; [the migration table](docs/chart-values-migration.md) maps each to its replacement.
 
 ### Releases
 

@@ -1,0 +1,283 @@
+# The deprecated app.oauth block, read into the library's oauth values where
+# oauth does not set the key. Each case pins the env and the mounted files the
+# server reads, so an installation on the old layout keeps its settings.
+#
+# Run with: helm unittest ./helm/mcp-prometheus
+
+suite: OAuth from the deprecated app.oauth values
+templates:
+  - templates/deployment.yaml
+  - templates/oauth-secret.yaml
+release:
+  name: mcp-prometheus
+  namespace: mcp-prometheus
+set:
+  app.oauth.enabled: true
+  app.oauth.dexClientSecret: dex-secret
+  app.oauth.encryptionKey: encryption-key
+  app.env:
+    - name: PROMETHEUS_URL
+      value: http://mimir-gateway.mimir.svc/prometheus
+    - name: MCP_OAUTH_ISSUER
+      value: https://mcp-prometheus.example.com
+    - name: DEX_ISSUER_URL
+      value: https://dex.example.com
+    - name: DEX_CLIENT_ID
+      value: mcp-prometheus
+    - name: DEX_REDIRECT_URL
+      value: https://mcp-prometheus.example.com/oauth/callback
+tests:
+  - it: reads the deprecated env names into the issuer and the OpenID Provider
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_ISSUER, value: https://mcp-prometheus.example.com}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_PROVIDER, value: dex}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_DEX_ISSUER_URL, value: https://dex.example.com}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_DEX_CLIENT_ID, value: mcp-prometheus}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: PROMETHEUS_URL, value: http://mimir-gateway.mimir.svc/prometheus}
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --enable-oauth
+
+  - it: passes on none of the deprecated names it read
+    template: templates/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: MCP_OAUTH_ISSUER}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DEX_ISSUER_URL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DEX_CLIENT_ID}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DEX_REDIRECT_URL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_DEX_REDIRECT_URL}
+          any: true
+      - notExists:
+          path: spec.template.spec.containers[0].envFrom
+
+  - it: mounts the chart-rendered Secret's entries as files
+    asserts:
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.volumes
+          content:
+            name: oauth
+            projected:
+              defaultMode: 0440
+              sources:
+                - secret:
+                    name: mcp-prometheus-oauth
+                    items:
+                      - {key: OAUTH_DEX_CLIENT_SECRET, path: openid-provider-client-secret}
+                - secret:
+                    name: mcp-prometheus-oauth
+                    items:
+                      - {key: OAUTH_ENCRYPTION_KEY, path: encryption-key}
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_DEX_CLIENT_SECRET_FILE, value: /etc/mcp-oauth/openid-provider-client-secret}
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_ENCRYPTION_KEY_FILE, value: /etc/mcp-oauth/encryption-key}
+      - template: templates/oauth-secret.yaml
+        exists:
+          path: data.OAUTH_DEX_CLIENT_SECRET
+
+  - it: reads an existing Secret under the keys the installations use
+    set:
+      app.oauth.existingSecret: mcp-prometheus-oauth-credentials
+    asserts:
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.volumes
+          content:
+            name: oauth
+            projected:
+              defaultMode: 0440
+              sources:
+                - secret:
+                    name: mcp-prometheus-oauth-credentials
+                    items:
+                      - {key: DEX_CLIENT_SECRET, path: openid-provider-client-secret}
+                - secret:
+                    name: mcp-prometheus-oauth-credentials
+                    items:
+                      - {key: MCP_OAUTH_ENCRYPTION_KEY, path: encryption-key}
+      - template: templates/oauth-secret.yaml
+        hasDocuments:
+          count: 0
+
+  - it: projects the Dex CA
+    template: templates/deployment.yaml
+    set:
+      app.oauth.dexCASecret.name: dex-ca
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_DEX_CA_FILE, value: /etc/mcp-oauth/openid-provider-ca.crt}
+      - contains:
+          path: spec.template.spec.volumes[0].projected.sources
+          content:
+            secret:
+              name: dex-ca
+              items:
+                - {key: ca.crt, path: openid-provider-ca.crt}
+
+  - it: renders the settings that have no oauth key as their variables
+    template: templates/deployment.yaml
+    set:
+      app.oauth.trustedAudiences: [muster, dex-k8s-authenticator]
+      app.oauth.allowPrivateIPJWKSHosts: [keys.internal.example]
+      app.oauth.allowPublicRegistration: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_TRUSTED_AUDIENCES, value: "muster,dex-k8s-authenticator"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS, value: keys.internal.example}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION, value: "true"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_ENABLE_DYNAMIC_CLIENT_REGISTRATION}
+          any: true
+
+  - it: keeps a redirect URL other than the issuer's callback
+    template: templates/deployment.yaml
+    set:
+      app.oauth.redirectURL: https://other.example.com/oauth/callback
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_DEX_REDIRECT_URL, value: https://other.example.com/oauth/callback}
+
+  - it: refuses a Google redirect URL other than the issuer's callback
+    template: templates/deployment.yaml
+    set:
+      app.oauth.provider: google
+      app.oauth.google.clientID: 1234.apps.googleusercontent.com
+      app.oauth.googleClientSecret: google-secret
+      app.oauth.redirectURL: https://other.example.com/oauth/callback
+    asserts:
+      - failedTemplate:
+          errorPattern: is not the issuer's
+
+  - it: renders the Google provider
+    set:
+      app.oauth.provider: google
+      app.oauth.google.clientID: 1234.apps.googleusercontent.com
+      app.oauth.googleClientSecret: google-secret
+    asserts:
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_GOOGLE_CLIENT_ID, value: 1234.apps.googleusercontent.com}
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_GOOGLE_REDIRECT_URL, value: https://mcp-prometheus.example.com/oauth/callback}
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.volumes[0].projected.sources
+          content:
+            secret:
+              name: mcp-prometheus-oauth
+              items:
+                - {key: OAUTH_GOOGLE_CLIENT_SECRET, path: openid-provider-client-secret}
+      - template: templates/oauth-secret.yaml
+        exists:
+          path: data.OAUTH_GOOGLE_CLIENT_SECRET
+
+  - it: prefers a set oauth key over the deprecated one
+    template: templates/deployment.yaml
+    set:
+      oauth.authorizationServer.issuer: https://mcp-prometheus.new.example.com
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_ISSUER, value: https://mcp-prometheus.new.example.com}
+
+  - it: turns OAuth off with oauth.enabled false over app.oauth.enabled
+    template: templates/deployment.yaml
+    set:
+      oauth.enabled: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --enable-oauth
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_ISSUER}
+          any: true
+
+  - it: reads the deprecated Valkey values, the key prefix included
+    template: templates/deployment.yaml
+    set:
+      app.oauth.storage.type: valkey
+      app.oauth.storage.valkey.url: mcp-prometheus-valkey.mcp-prometheus.svc:6379
+      app.oauth.storage.valkey.keyPrefix: "mcp:"
+      app.oauth.storage.valkey.existingSecret: mcp-prometheus-valkey-auth
+      app.oauth.storage.valkey.secretKeyPassword: default
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_VALKEY_ADDR, value: mcp-prometheus-valkey.mcp-prometheus.svc:6379}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_VALKEY_TLS, value: "false"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_VALKEY_KEY_PREFIX, value: "mcp:"}
+      - contains:
+          path: spec.template.spec.volumes[0].projected.sources
+          content:
+            secret:
+              name: mcp-prometheus-valkey-auth
+              items:
+                - {key: default, path: valkey-password}
+
+  - it: reads an inline Valkey password from the chart-rendered Secret
+    template: templates/deployment.yaml
+    set:
+      app.oauth.storage.type: valkey
+      app.oauth.storage.valkey.url: mcp-prometheus-valkey.mcp-prometheus.svc:6379
+      app.oauth.storage.valkey.password: valkey-password
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes[0].projected.sources
+          content:
+            secret:
+              name: mcp-prometheus-oauth
+              items:
+                - {key: OAUTH_VALKEY_PASSWORD, path: valkey-password}
+
+  - it: refuses the allowPrivateURLs value removed in this release
+    template: templates/deployment.yaml
+    set:
+      app.oauth.allowPrivateURLs: true
+    asserts:
+      - failedTemplate: {}
