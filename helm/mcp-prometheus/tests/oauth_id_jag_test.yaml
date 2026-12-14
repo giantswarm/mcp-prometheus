@@ -1,8 +1,7 @@
 # ID-JAG grants (MCP Enterprise-Managed Authorization): the IdP Authorization
 # Servers whose Identity Assertion JWT Authorization Grants this server
 # exchanges for its own JWT access tokens, apart from the issuers whose bearer
-# tokens it accepts. The deprecated trustedIssuers[].idPAuthorizationServer
-# flag keeps its meaning: the issuer is trusted for both.
+# tokens it accepts.
 #
 # Run with: helm unittest ./helm/mcp-prometheus
 
@@ -56,48 +55,6 @@ tests:
       - failedTemplate:
           errorMessage: oauth.authorizationServer.idPAuthorizationServers requires oauth.authorizationServer.accessTokenFormat jwt
 
-  - it: reads the deprecated flag as an IdP Authorization Server and a bearer issuer
-    set:
-      app.oauth.accessTokenFormat: jwt
-      app.oauth.resourceServer.trustedIssuers:
-        - issuer: https://dex.example.com
-          jwksURI: https://dex.example.com/keys
-          audiences: [https://mcp-prometheus.example.com/mcp]
-          idPAuthorizationServer: true
-          certificateAuthority:
-            secretKeyRef: {name: dex-ca, key: tls.crt}
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: OAUTH_ACCESS_TOKEN_FORMAT, value: jwt}
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: OAUTH_TRUSTED_ISSUERS
-            value: '[{"audiences":["https://mcp-prometheus.example.com/mcp"],"caFile":"/etc/mcp-oauth/trusted-issuer-0-ca.crt","issuer":"https://dex.example.com","jwksURI":"https://dex.example.com/keys"}]'
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: OAUTH_IDP_AUTHORIZATION_SERVERS
-            value: '[{"caFile":"/etc/mcp-oauth/idp-authorization-server-0-ca.crt","issuer":"https://dex.example.com","jwksURI":"https://dex.example.com/keys"}]'
-
-  - it: keeps trusted issuers without the flag as bearer issuers only
-    set:
-      app.oauth.resourceServer.trustedIssuers:
-        - issuer: https://idp.example.com
-          jwksURI: https://idp.example.com/jwks
-          audiences: [mcp-prometheus]
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: OAUTH_TRUSTED_ISSUERS
-            value: '[{"audiences":["mcp-prometheus"],"issuer":"https://idp.example.com","jwksURI":"https://idp.example.com/jwks"}]'
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          content: {name: OAUTH_IDP_AUTHORIZATION_SERVERS}
-          any: true
-
   - it: renders pinned client documents verbatim
     set:
       oauth.authorizationServer.clientIDMetadataDocuments.preRegistered:
@@ -110,14 +67,3 @@ tests:
           content:
             name: OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS
             value: '[{"client_id":"https://muster.example.com/oauth/id-jag-client.json","client_name":"muster","grant_types":["urn:ietf:params:oauth:grant-type:jwt-bearer"]}]'
-
-  - it: reads the deprecated pinned client documents
-    set:
-      app.oauth.clientIDMetadataDocuments.preRegistered:
-        - client_id: https://muster.example.com/oauth/id-jag-client.json
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS
-            value: '[{"client_id":"https://muster.example.com/oauth/id-jag-client.json"}]'

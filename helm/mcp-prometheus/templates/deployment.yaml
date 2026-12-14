@@ -21,9 +21,7 @@ and the server's own env (mcp-prometheus.resolveValues).
 {{- with .Values.app.tenancy.static.tenants }}{{ $args = append $args (printf "--static-tenants=%s" .) }}{{ end -}}
 {{- end -}}
 {{- $podAnnotations := dict -}}
-{{- if and .Values.app.oauth.enabled .Values.app.oauth.existingSecretChecksum -}}
-{{- $_ := set $podAnnotations "checksum/oauth-secret" .Values.app.oauth.existingSecretChecksum -}}
-{{- else if eq (include "mcp-prometheus.rendersOAuthSecret" .) "true" -}}
+{{- if eq (include "mcp-prometheus.rendersOAuthSecret" .) "true" -}}
 {{- $_ := set $podAnnotations "checksum/oauth-secret" (include "mcp-prometheus.oauthSecretData" . | sha256sum) -}}
 {{- end -}}
 {{ include "helm-mcp-lib.deployment" (dict "ctx" . "args" $args "env" .Values.__mcpPrometheus.env "podAnnotations" $podAnnotations) }}

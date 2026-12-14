@@ -94,9 +94,8 @@ tests:
           path: spec.template.spec.containers[0].ports
           content: {name: metrics, containerPort: 9091, protocol: TCP}
 
-  - it: reads the deprecated monitoring and metricsAddr values
+  - it: reads the deprecated monitoring values
     set:
-      app.server.metricsAddr: ":9095"
       monitoring.serviceMonitor.enabled: true
       monitoring.serviceMonitor.labels:
         observability.giantswarm.io/tenant: giantswarm
@@ -104,11 +103,11 @@ tests:
       - template: templates/deployment.yaml
         contains:
           path: spec.template.spec.containers[0].args
-          content: --metrics-addr=:9095
+          content: --metrics-addr=:9091
       - template: templates/service.yaml
         contains:
           path: spec.ports
-          content: {name: metrics, port: 9095, targetPort: metrics, protocol: TCP}
+          content: {name: metrics, port: 9091, targetPort: metrics, protocol: TCP}
       - template: templates/servicemonitor.yaml
         equal:
           path: spec.endpoints[0]
@@ -118,13 +117,11 @@ tests:
           path: metadata.labels["observability.giantswarm.io/tenant"]
           value: giantswarm
 
-  - it: reads the deprecated gatewayAPI route, with the default match
+  - it: reads the deprecated gatewayAPI route
     set:
       gatewayAPI.enabled: true
       gatewayAPI.httpRoute.parentRefs: [{name: giantswarm-default, namespace: envoy-gateway-system}]
       gatewayAPI.httpRoute.hostnames: [mcp-prometheus.example.com]
-      gatewayAPI.httpRoute.rules:
-        - timeouts: {request: 0s}
       gatewayAPI.backendTrafficPolicy.enabled: true
     asserts:
       - template: templates/httproute.yaml
@@ -137,7 +134,6 @@ tests:
           value:
             matches:
               - path: {type: PathPrefix, value: /}
-            timeouts: {request: 0s}
             backendRefs:
               - {name: mcp-prometheus, port: 8080}
       - template: templates/backendtrafficpolicy.yaml
@@ -191,3 +187,42 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: TENANCY_STATIC_GROUP_MAP, value: '{"team-ops":["prod-eu"]}'}
+
+  - it: labels every object with the owning team
+    set:
+      httpRoute.enabled: true
+      httpRoute.parentRefs: [{name: giantswarm-default, namespace: envoy-gateway-system}]
+      gatewayAPI.backendTrafficPolicy.enabled: true
+    asserts:
+      - template: templates/backendtrafficpolicy.yaml
+        equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/name: mcp-prometheus
+            app.kubernetes.io/instance: mcp-prometheus
+            app.kubernetes.io/version: 0.1.0
+            app.kubernetes.io/managed-by: Helm
+            helm.sh/chart: mcp-prometheus-0.1.0
+            application.giantswarm.io/team: atlas
+      - template: templates/httproute.yaml
+        equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/name: mcp-prometheus
+            app.kubernetes.io/instance: mcp-prometheus
+            app.kubernetes.io/version: 0.1.0
+            app.kubernetes.io/managed-by: Helm
+            helm.sh/chart: mcp-prometheus-0.1.0
+            application.giantswarm.io/team: atlas
+      - template: templates/deployment.yaml
+        equal:
+          path: metadata.labels["application.giantswarm.io/team"]
+          value: atlas
+      - template: templates/deployment.yaml
+        equal:
+          path: spec.template.metadata.labels["application.giantswarm.io/team"]
+          value: atlas
+      - template: templates/service.yaml
+        equal:
+          path: metadata.labels["application.giantswarm.io/team"]
+          value: atlas

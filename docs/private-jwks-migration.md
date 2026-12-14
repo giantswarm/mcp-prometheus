@@ -10,7 +10,7 @@ startup; remove it.
 When the issuer's discovery document puts `jwks_uri` on another host that resolves to an
 RFC 1918 or RFC 4193 address, list that host in `OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS`
 (comma-separated), in Helm the trusted issuer or IdP Authorization Server entry's
-`allowPrivateIPJWKSHosts` (or the deprecated `app.oauth.allowPrivateIPJWKSHosts`). The issuer host needs no
+`allowPrivateIPJWKSHosts`. The issuer host needs no
 entry. Loopback and link-local addresses stay refused.
 
 `MCP_OAUTH_ALLOW_PRIVATE_URLS`, `OAUTH_ALLOW_PRIVATE_URLS` and Helm

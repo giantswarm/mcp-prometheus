@@ -52,11 +52,6 @@ oauth:
           secretKeyRef: {name: dex-ca, key: ca.crt}
 ```
 
-The deprecated `app.oauth.resourceServer.trustedIssuers[].idPAuthorizationServer: true`
-still works for one release: the chart renders the entry both as an IdP Authorization
-Server and as a trusted issuer, which accepts the IdP's bearer tokens with the entry's
-`audiences` as well.
-
 The IdP decides which client may get an ID-JAG for this server and with which claims. With
 Dex, that is the client's `idJAGPolicies` (`allowedAudiences`, `audienceClientIDs`,
 `audienceClaims: [groups]`), keyed by this server's issuer. The trusted issuer list is a

@@ -1,6 +1,8 @@
-# The deprecated app.oauth block, read into the library's oauth values where
-# oauth does not set the key. Each case pins the env and the mounted files the
-# server reads, so an installation on the old layout keeps its settings.
+# The deprecated app.oauth block and app.env OAuth names, read into the
+# library's oauth values where oauth does not set the key. The cases cover the
+# keys the fleet's shared values and agentlab set; each pins the env and the
+# mounted files the server reads, so a release on the old layout keeps its
+# settings and its stored tokens.
 #
 # Run with: helm unittest ./helm/mcp-prometheus
 
@@ -145,27 +147,6 @@ tests:
               items:
                 - {key: ca.crt, path: openid-provider-ca.crt}
 
-  - it: renders the settings that have no oauth key as their variables
-    template: templates/deployment.yaml
-    set:
-      app.oauth.trustedAudiences: [muster, dex-k8s-authenticator]
-      app.oauth.allowPrivateIPJWKSHosts: [keys.internal.example]
-      app.oauth.allowPublicRegistration: true
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: OAUTH_TRUSTED_AUDIENCES, value: "muster,dex-k8s-authenticator"}
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS, value: keys.internal.example}
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION, value: "true"}
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          content: {name: OAUTH_ENABLE_DYNAMIC_CLIENT_REGISTRATION}
-          any: true
-
   - it: keeps a redirect URL other than the issuer's callback
     template: templates/deployment.yaml
     set:
@@ -174,43 +155,6 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: OAUTH_DEX_REDIRECT_URL, value: https://other.example.com/oauth/callback}
-
-  - it: refuses a Google redirect URL other than the issuer's callback
-    template: templates/deployment.yaml
-    set:
-      app.oauth.provider: google
-      app.oauth.google.clientID: 1234.apps.googleusercontent.com
-      app.oauth.googleClientSecret: google-secret
-      app.oauth.redirectURL: https://other.example.com/oauth/callback
-    asserts:
-      - failedTemplate:
-          errorPattern: is not the issuer's
-
-  - it: renders the Google provider
-    set:
-      app.oauth.provider: google
-      app.oauth.google.clientID: 1234.apps.googleusercontent.com
-      app.oauth.googleClientSecret: google-secret
-    asserts:
-      - template: templates/deployment.yaml
-        contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: OAUTH_GOOGLE_CLIENT_ID, value: 1234.apps.googleusercontent.com}
-      - template: templates/deployment.yaml
-        contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: OAUTH_GOOGLE_REDIRECT_URL, value: https://mcp-prometheus.example.com/oauth/callback}
-      - template: templates/deployment.yaml
-        contains:
-          path: spec.template.spec.volumes[0].projected.sources
-          content:
-            secret:
-              name: mcp-prometheus-oauth
-              items:
-                - {key: OAUTH_GOOGLE_CLIENT_SECRET, path: openid-provider-client-secret}
-      - template: templates/oauth-secret.yaml
-        exists:
-          path: data.OAUTH_GOOGLE_CLIENT_SECRET
 
   - it: prefers a set oauth key over the deprecated one
     template: templates/deployment.yaml
@@ -260,24 +204,39 @@ tests:
               items:
                 - {key: default, path: valkey-password}
 
-  - it: reads an inline Valkey password from the chart-rendered Secret
+  - it: renders the trusted audiences, which have no oauth key, as their variable
     template: templates/deployment.yaml
     set:
-      app.oauth.storage.type: valkey
-      app.oauth.storage.valkey.url: mcp-prometheus-valkey.mcp-prometheus.svc:6379
-      app.oauth.storage.valkey.password: valkey-password
+      app.oauth.trustedAudiences: [muster, dex-k8s-authenticator]
     asserts:
       - contains:
-          path: spec.template.spec.volumes[0].projected.sources
-          content:
-            secret:
-              name: mcp-prometheus-oauth
-              items:
-                - {key: OAUTH_VALKEY_PASSWORD, path: valkey-password}
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_TRUSTED_AUDIENCES, value: "muster,dex-k8s-authenticator"}
 
-  - it: refuses the allowPrivateURLs value removed in this release
+  - it: accepts the no-op allowPrivateIPJWKS and renders nothing for it
     template: templates/deployment.yaml
     set:
-      app.oauth.allowPrivateURLs: true
+      app.oauth.allowPrivateIPJWKS: true
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS}
+          any: true
+
+  - it: refuses a provider other than dex in the deprecated block
+    template: templates/deployment.yaml
+    set:
+      app.oauth.provider: google
+    asserts:
+      - failedTemplate: {}
+
+  - it: refuses the deprecated keys no release sets
+    template: templates/deployment.yaml
+    set:
+      app.oauth.resourceServer.trustedIssuers:
+        - issuer: https://dex.example.com
+          jwksURI: https://dex.example.com/keys
+          audiences: [mcp-prometheus]
+          idPAuthorizationServer: true
     asserts:
       - failedTemplate: {}

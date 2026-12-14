@@ -5515,6 +5515,8 @@
             "properties": {
                 "env": {
                     "type": "array",
+                    "description": "Deprecated: use extraEnv (the library's). Environment variables of the server, such as the Prometheus and Alertmanager settings below. The OAuth names MCP_OAUTH_ISSUER, DEX_ISSUER_URL, DEX_CLIENT_ID and DEX_REDIRECT_URL (or their OAUTH_* names) are read as oauth.authorizationServer.issuer, openIDProvider.issuer, openIDProvider.client.id and the callback where those are not set, and are not passed on.",
+                    "deprecated": true,
                     "items": {
                         "type": "object",
                         "additionalProperties": true
@@ -5522,55 +5524,14 @@
                 },
                 "oauth": {
                     "type": "object",
-                    "description": "Deprecated: use oauth (the library's values). Each key here is read only where the oauth key it maps to is not set, and the whole block is removed in the next release. An existingSecret is read with the keys DEX_CLIENT_SECRET (or GOOGLE_CLIENT_SECRET) and MCP_OAUTH_ENCRYPTION_KEY; set oauth.authorizationServer.openIDProvider.client.secretKeyRef and oauth.encryptionKey.secretKeyRef for other keys. trustedAudiences, allowPrivateIPJWKSHosts, allowPublicRegistration, redirectURL and storage.valkey.keyPrefix have no oauth key and are rendered as the environment variables they always were.",
+                    "description": "Deprecated: use oauth (the library's values). Each key here is read only where the oauth key it maps to is not set, and the whole block is removed in the next release (docs/chart-values-migration.md).",
                     "deprecated": true,
                     "additionalProperties": false,
                     "properties": {
-                        "accessTokenFormat": {
-                            "type": "string",
-                            "description": "Access token format: \"opaque\" or \"jwt\". Rendered as OAUTH_ACCESS_TOKEN_FORMAT. Exchanging ID-JAGs for access tokens (a resourceServer.trustedIssuers entry with idPAuthorizationServer) requires \"jwt\". JWT access tokens are signed with a key derived from the encryption key, so replicas that share it sign alike.",
-                            "enum": [
-                                "opaque",
-                                "jwt"
-                            ]
-                        },
                         "allowPrivateIPJWKS": {
                             "type": "boolean",
-                            "description": "Deprecated, no effect: the configured issuer host may resolve to a private address without it; list any other JWKS host in allowPrivateIPJWKSHosts.",
+                            "description": "Deprecated, no effect: the configured issuer host may resolve to a private address without it.",
                             "deprecated": true
-                        },
-                        "allowPrivateIPJWKSHosts": {
-                            "type": "array",
-                            "description": "Hosts, other than the issuer's own, whose JWKS may resolve to an RFC 1918 or RFC 4193 address: a jwks_uri the IdP's discovery document puts on another host. Exact hostnames, no port. The issuer host needs no entry. Loopback and link-local stay refused.",
-                            "items": {
-                                "type": "string"
-                            }
-                        },
-                        "allowPublicRegistration": {
-                            "type": "boolean"
-                        },
-                        "clientIDMetadataDocuments": {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "properties": {
-                                "preRegistered": {
-                                    "type": "array",
-                                    "description": "Documents used as configured instead of fetched, rendered as OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS, for installations that cannot reach a client's document host. Copy each from its live URL and review it; a changed list rolls the pods.",
-                                    "items": {
-                                        "type": "object",
-                                        "required": [
-                                            "client_id"
-                                        ],
-                                        "additionalProperties": true,
-                                        "properties": {
-                                            "client_id": {
-                                                "type": "string",
-                                                "minLength": 1
-                                            }
-                                        }
-                                    }
-                                }
-                            }
                         },
                         "dexCASecret": {
                             "type": "object",
@@ -5596,134 +5557,25 @@
                         "existingSecret": {
                             "type": "string"
                         },
-                        "existingSecretChecksum": {
-                            "type": "string"
-                        },
-                        "google": {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "properties": {
-                                "clientID": {
-                                    "type": "string"
-                                }
-                            }
-                        },
-                        "googleClientSecret": {
-                            "type": "string"
-                        },
                         "provider": {
-                            "type": "string"
+                            "type": "string",
+                            "enum": [
+                                "dex"
+                            ]
                         },
                         "redirectURL": {
                             "type": "string"
-                        },
-                        "resourceServer": {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "properties": {
-                                "trustedIssuers": {
-                                    "type": "array",
-                                    "description": "Issuers whose JWTs this server accepts, rendered as OAUTH_TRUSTED_ISSUERS. Each entry takes issuer, jwksURI and audiences (required; the accepted aud of bearer tokens, normally the MCP endpoint URL; an ID-JAG's aud is this server's issuer and is checked apart) and optionally subjectClaim, acceptedTypHeaders, allowedClaims, allowPrivateIPJWKSHosts, openIDProvider, idPAuthorizationServer and certificateAuthority, the PEM CA of the JWKS endpoint as {secretKeyRef: {name, key}} or {configMapKeyRef: {name, key}}. idPAuthorizationServer: true lets a client such as muster exchange the issuer's Identity Assertion JWT Authorization Grants (ID-JAGs) for an access token of this server; it requires accessTokenFormat jwt. The list is a trust anchor: set it only in the release's own values.",
-                                    "items": {
-                                        "type": "object",
-                                        "required": [
-                                            "issuer",
-                                            "jwksURI",
-                                            "audiences"
-                                        ],
-                                        "additionalProperties": false,
-                                        "properties": {
-                                            "acceptedTypHeaders": {
-                                                "type": "array",
-                                                "items": {
-                                                    "type": "string"
-                                                }
-                                            },
-                                            "allowPrivateIPJWKSHosts": {
-                                                "type": "array",
-                                                "items": {
-                                                    "type": "string"
-                                                }
-                                            },
-                                            "allowedClaims": {
-                                                "type": "object",
-                                                "additionalProperties": {
-                                                    "type": "string"
-                                                }
-                                            },
-                                            "audiences": {
-                                                "type": "array",
-                                                "items": {
-                                                    "type": "string"
-                                                },
-                                                "minItems": 1
-                                            },
-                                            "certificateAuthority": {
-                                                "type": "object",
-                                                "additionalProperties": false,
-                                                "properties": {
-                                                    "configMapKeyRef": {
-                                                        "type": "object",
-                                                        "required": [
-                                                            "name"
-                                                        ],
-                                                        "additionalProperties": false,
-                                                        "properties": {
-                                                            "key": {
-                                                                "type": "string"
-                                                            },
-                                                            "name": {
-                                                                "type": "string",
-                                                                "minLength": 1
-                                                            }
-                                                        }
-                                                    },
-                                                    "secretKeyRef": {
-                                                        "type": "object",
-                                                        "required": [
-                                                            "name"
-                                                        ],
-                                                        "additionalProperties": false,
-                                                        "properties": {
-                                                            "key": {
-                                                                "type": "string"
-                                                            },
-                                                            "name": {
-                                                                "type": "string",
-                                                                "minLength": 1
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                            "idPAuthorizationServer": {
-                                                "type": "boolean"
-                                            },
-                                            "issuer": {
-                                                "type": "string",
-                                                "minLength": 1
-                                            },
-                                            "jwksURI": {
-                                                "type": "string",
-                                                "minLength": 1
-                                            },
-                                            "openIDProvider": {
-                                                "type": "boolean"
-                                            },
-                                            "subjectClaim": {
-                                                "type": "string"
-                                            }
-                                        }
-                                    }
-                                }
-                            }
                         },
                         "storage": {
                             "type": "object",
                             "additionalProperties": false,
                             "properties": {
                                 "type": {
-                                    "type": "string"
+                                    "type": "string",
+                                    "enum": [
+                                        "memory",
+                                        "valkey"
+                                    ]
                                 },
                                 "valkey": {
                                     "type": "object",
@@ -5733,9 +5585,6 @@
                                             "type": "string"
                                         },
                                         "keyPrefix": {
-                                            "type": "string"
-                                        },
-                                        "password": {
                                             "type": "string"
                                         },
                                         "secretKeyPassword": {
@@ -5752,7 +5601,10 @@
                             }
                         },
                         "trustedAudiences": {
-                            "type": "array"
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
                         }
                     }
                 },
@@ -5771,11 +5623,6 @@
                         },
                         "messageEndpoint": {
                             "type": "string"
-                        },
-                        "metricsAddr": {
-                            "type": "string",
-                            "description": "Deprecated: use observability.metrics.port. The port of the observability HTTP server (/metrics, /healthz, /readyz), read where observability.metrics.port is not set.",
-                            "deprecated": true
                         },
                         "sseEndpoint": {
                             "type": "string"
@@ -5883,32 +5730,17 @@
                 },
                 "httpRoute": {
                     "type": "object",
-                    "description": "Deprecated: use httpRoute (parentRefs, hostnames, labels, annotations, rules). A rule without matches matches PathPrefix /.",
+                    "description": "Deprecated: use httpRoute.parentRefs and httpRoute.hostnames.",
                     "deprecated": true,
                     "additionalProperties": false,
                     "properties": {
-                        "annotations": {
-                            "type": "object",
-                            "additionalProperties": true
-                        },
                         "hostnames": {
                             "type": "array",
                             "items": {
                                 "type": "string"
                             }
                         },
-                        "labels": {
-                            "type": "object",
-                            "additionalProperties": true
-                        },
                         "parentRefs": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "additionalProperties": true
-                            }
-                        },
-                        "rules": {
                             "type": "array",
                             "items": {
                                 "type": "object",
@@ -5939,58 +5771,6 @@
         "helm": {
             "type": "object",
             "additionalProperties": true
-        },
-        "ingress": {
-            "type": "object",
-            "description": "Deprecated: use httpRoute, or a route of your own. Removed in the next release.",
-            "deprecated": true,
-            "additionalProperties": false,
-            "properties": {
-                "annotations": {
-                    "type": "object",
-                    "additionalProperties": true
-                },
-                "className": {
-                    "type": "string"
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "hosts": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": true,
-                        "properties": {
-                            "host": {
-                                "type": "string"
-                            },
-                            "paths": {
-                                "type": "array",
-                                "items": {
-                                    "type": "object",
-                                    "additionalProperties": false,
-                                    "properties": {
-                                        "path": {
-                                            "type": "string"
-                                        },
-                                        "pathType": {
-                                            "type": "string"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                "tls": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": true
-                    }
-                }
-            }
         },
         "managementCluster": {
             "type": "string"
