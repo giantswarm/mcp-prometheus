@@ -23,7 +23,7 @@ Kubernetes: `>=1.25.0-0`
 
 | Repository | Name | Version |
 |------------|------|---------|
-| oci://gsoci.azurecr.io/charts/giantswarm | helm-mcp-lib | 0.10.0-rc.1 |
+| oci://gsoci.azurecr.io/charts/giantswarm | helm-mcp-lib | 0.10.0 |
 
 ## Rolling on credential rotation
 
