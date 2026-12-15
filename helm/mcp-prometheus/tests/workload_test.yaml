@@ -1,0 +1,245 @@
+# The Deployment, Service, HTTPRoute and ServiceMonitor
+# helm-mcp-lib renders for mcp-prometheus, and the deprecated keys read into
+# them.
+#
+# Run with: helm unittest ./helm/mcp-prometheus
+
+suite: Workload
+templates:
+  - templates/deployment.yaml
+  - templates/service.yaml
+  - templates/httproute.yaml
+  - templates/servicemonitor.yaml
+  - templates/oauth-secret.yaml
+release:
+  name: mcp-prometheus
+  namespace: mcp-prometheus
+tests:
+  - it: runs serve with the server's arguments and the metrics port
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - serve
+            - --transport=streamable-http
+            - --http-addr=:8080
+            - --sse-endpoint=/sse
+            - --message-endpoint=/message
+            - --http-endpoint=/mcp
+            - --metrics-addr=:9091
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content: {name: metrics, containerPort: 9091, protocol: TCP}
+
+  - it: keeps the selector labels of the previous chart
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: mcp-prometheus
+            app.kubernetes.io/instance: mcp-prometheus
+
+  - it: runs as user 1000 with the ServiceAccount token mounted
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 1000
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.runAsUser
+          value: 1000
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+
+  - it: probes the metrics port
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value: {path: /healthz, port: metrics}
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value: {path: /readyz, port: metrics}
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet
+          value: {path: /healthz, port: metrics}
+
+  - it: merges probe settings over the default
+    template: templates/deployment.yaml
+    set:
+      livenessProbe.periodSeconds: 30
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.periodSeconds
+          value: 30
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.port
+          value: metrics
+
+  - it: checks the http port while metrics are off
+    template: templates/deployment.yaml
+    set:
+      observability.metrics.enabled: false
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe
+          value: {tcpSocket: {port: http}, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3}
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --metrics-addr=
+      - notContains:
+          path: spec.template.spec.containers[0].ports
+          content: {name: metrics, containerPort: 9091, protocol: TCP}
+
+  - it: reads the deprecated monitoring values
+    set:
+      monitoring.serviceMonitor.enabled: true
+      monitoring.serviceMonitor.labels:
+        observability.giantswarm.io/tenant: giantswarm
+    asserts:
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].args
+          content: --metrics-addr=:9091
+      - template: templates/service.yaml
+        contains:
+          path: spec.ports
+          content: {name: metrics, port: 9091, targetPort: metrics, protocol: TCP}
+      - template: templates/servicemonitor.yaml
+        equal:
+          path: spec.endpoints[0]
+          value: {port: metrics, path: /metrics, interval: 60s}
+      - template: templates/servicemonitor.yaml
+        equal:
+          path: metadata.labels["observability.giantswarm.io/tenant"]
+          value: giantswarm
+
+  - it: reads the deprecated gatewayAPI route
+    set:
+      gatewayAPI.enabled: true
+      gatewayAPI.httpRoute.parentRefs: [{name: giantswarm-default, namespace: envoy-gateway-system}]
+      gatewayAPI.httpRoute.hostnames: [mcp-prometheus.example.com]
+      gatewayAPI.backendTrafficPolicy.enabled: true
+    asserts:
+      - template: templates/httproute.yaml
+        equal:
+          path: spec.hostnames
+          value: [mcp-prometheus.example.com]
+      - template: templates/httproute.yaml
+        equal:
+          path: spec.rules[0]
+          value:
+            matches:
+              - path: {type: PathPrefix, value: /}
+            timeouts: {request: 0s}
+            backendRefs:
+              - {name: mcp-prometheus, port: 8080}
+
+  - it: disables the route's request timeout, which the MCP streams outlive
+    set:
+      httpRoute.enabled: true
+      httpRoute.parentRefs: [{name: giantswarm-default, namespace: envoy-gateway-system}]
+    asserts:
+      - template: templates/httproute.yaml
+        equal:
+          path: spec.rules
+          value:
+            - matches:
+                - path: {type: PathPrefix, value: /}
+              timeouts: {request: 0s}
+              backendRefs:
+                - {name: mcp-prometheus, port: 8080}
+
+  - it: replaces the rules, timeouts included, with httpRoute.rules
+    set:
+      httpRoute.enabled: true
+      httpRoute.parentRefs: [{name: giantswarm-default, namespace: envoy-gateway-system}]
+      httpRoute.rules:
+        - matches: [{path: {type: PathPrefix, value: /mcp}}]
+          timeouts: {request: 1h}
+    asserts:
+      - template: templates/httproute.yaml
+        equal:
+          path: spec.rules
+          value:
+            - matches:
+                - path: {type: PathPrefix, value: /mcp}
+              timeouts: {request: 1h}
+              backendRefs:
+                - {name: mcp-prometheus, port: 8080}
+
+  - it: renders no route by default
+    asserts:
+      - template: templates/httproute.yaml
+        hasDocuments:
+          count: 0
+
+  - it: passes static tenancy to the server
+    template: templates/deployment.yaml
+    set:
+      oauth.enabled: true
+      oauth.authorizationServer.issuer: https://mcp-prometheus.example.com
+      oauth.authorizationServer.openIDProvider.issuer: https://dex.example.com
+      oauth.authorizationServer.openIDProvider.client.id: mcp-prometheus
+      oauth.authorizationServer.openIDProvider.client.secretKeyRef.name: credentials
+      app.tenancy.mode: static
+      app.tenancy.static.tenants: prod-eu
+      app.tenancy.static.groups:
+        team-ops: [prod-eu]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --tenancy-mode=static
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --static-tenants=prod-eu
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: TENANCY_STATIC_GROUP_MAP, value: '{"team-ops":["prod-eu"]}'}
+
+  - it: labels every object with the owning team
+    set:
+      httpRoute.enabled: true
+      httpRoute.parentRefs: [{name: giantswarm-default, namespace: envoy-gateway-system}]
+      app.oauth.enabled: true
+      app.oauth.dexClientSecret: dex-secret
+      app.oauth.encryptionKey: encryption-key
+      oauth.authorizationServer.issuer: https://mcp-prometheus.example.com
+      oauth.authorizationServer.openIDProvider.issuer: https://dex.example.com
+      oauth.authorizationServer.openIDProvider.client.id: mcp-prometheus
+    asserts:
+      - template: templates/oauth-secret.yaml
+        equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/name: mcp-prometheus
+            app.kubernetes.io/instance: mcp-prometheus
+            app.kubernetes.io/version: 0.1.0
+            app.kubernetes.io/managed-by: Helm
+            helm.sh/chart: mcp-prometheus-0.1.0
+            application.giantswarm.io/team: atlas
+      - template: templates/httproute.yaml
+        equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/name: mcp-prometheus
+            app.kubernetes.io/instance: mcp-prometheus
+            app.kubernetes.io/version: 0.1.0
+            app.kubernetes.io/managed-by: Helm
+            helm.sh/chart: mcp-prometheus-0.1.0
+            application.giantswarm.io/team: atlas
+      - template: templates/deployment.yaml
+        equal:
+          path: metadata.labels["application.giantswarm.io/team"]
+          value: atlas
+      - template: templates/deployment.yaml
+        equal:
+          path: spec.template.metadata.labels["application.giantswarm.io/team"]
+          value: atlas
+      - template: templates/service.yaml
+        equal:
+          path: metadata.labels["application.giantswarm.io/team"]
+          value: atlas

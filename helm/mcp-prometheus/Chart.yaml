@@ -20,3 +20,7 @@ maintainers:
 kubeVersion: ">=1.25.0-0"
 annotations:
   io.giantswarm.application.team: atlas
+dependencies:
+  - name: helm-mcp-lib
+    version: 0.10.0
+    repository: oci://gsoci.azurecr.io/charts/giantswarm

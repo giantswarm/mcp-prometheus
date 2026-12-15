@@ -1,77 +1,50 @@
-# Default values for mcp-prometheus
-# This is a YAML-formatted file.
-# Declare variables to be passed into your templates.
+# Default values for mcp-prometheus. The chart renders its objects with the
+# helm-mcp-lib library chart: keys marked as the library's are documented in
+# its values schema (charts/helm-mcp-lib/schemas), and the values below set
+# mcp-prometheus's defaults over the library's.
 
-replicaCount: 1
+# -- Replicas while autoscaling is off.
+replicaCount: 1  # @schema hidden: true
 
-image:
+image:  # @schema hidden: true
   registry: gsoci.azurecr.io
   repository: giantswarm/mcp-prometheus
   pullPolicy: IfNotPresent
   # Overrides the image tag whose default is the chart appVersion.
   tag: ""
 
-imagePullSecrets: []
+imagePullSecrets: []  # @schema hidden: true
 nameOverride: ""
 fullnameOverride: ""
 
-serviceAccount:
-  # Specifies whether a service account should be created
+# The ServiceAccount token is mounted: tenancy mode grafana-organization reads
+# GrafanaOrganization resources through the Kubernetes API.
+serviceAccount:  # @schema hidden: true
   create: true
-  # Automatically mount a ServiceAccount's API credentials?
   automount: true
-  # Annotations to add to the service account
   annotations: {}
-  # The name of the service account to use.
-  # If not set and create is true, a name is generated using the fullname template
   name: ""
 
-podAnnotations: {}  # @schema additionalProperties: true
-podLabels: {}  # @schema additionalProperties: true
+podAnnotations: {}  # @schema hidden: true
+podLabels: {}  # @schema hidden: true
 
-podSecurityContext:
+# The image's USER is a name, not a number: runAsUser lets the kubelet verify
+# runAsNonRoot.
+podSecurityContext:  # @schema hidden: true
   runAsUser: 1000
   runAsGroup: 1000
   runAsNonRoot: true
   fsGroup: 1000
 
-securityContext:
-  readOnlyRootFilesystem: true
-  allowPrivilegeEscalation: false
+securityContext:  # @schema hidden: true
   runAsUser: 1000
   runAsGroup: 1000
-  runAsNonRoot: true
-  seccompProfile:
-    type: RuntimeDefault
-  capabilities:
-    drop:
-    - ALL
 
-service:
+service:  # @schema hidden: true
   type: ClusterIP
   port: 8080
-  # appProtocol for the http port. Set to "agentgateway.dev/mcp" so agentgateway
-  # discovers this Service as an MCP backend. Left empty by default so existing
-  # installs are unaffected.
-  appProtocol: ""
 
-ingress:
-  enabled: false
-  className: ""
-  annotations: {}
-    # kubernetes.io/ingress.class: nginx
-    # kubernetes.io/tls-acme: "true"
-  hosts:
-    - host: mcp-prometheus.local
-      paths:
-        - path: /
-          pathType: Prefix
-  tls: []
-  #  - secretName: mcp-prometheus-tls
-  #    hosts:
-  #      - mcp-prometheus.local
-
-resources:
+resources:  # @schema hidden: true
   limits:
     cpu: 500m
     memory: 512Mi
@@ -79,94 +52,70 @@ resources:
     cpu: 100m
     memory: 128Mi
 
-# MCP-specific health probes that test actual MCP functionality
-livenessProbe: {}
+# The probes default to /healthz and /readyz on the metrics port, the only
+# port that serves them (observability.metrics.port); with metrics off, to a
+# TCP check of the http port. Values set here are merged over that default.
+livenessProbe: {}  # @schema hidden: true
+readinessProbe: {}  # @schema hidden: true
+startupProbe: {}  # @schema hidden: true
 
-readinessProbe: {}
-
-autoscaling:
+autoscaling:  # @schema hidden: true
   enabled: false
   minReplicas: 1
   maxReplicas: 100
   targetCPUUtilizationPercentage: 80
-  # targetMemoryUtilizationPercentage: 80
 
-# Additional volumes on the output Deployment definition.
-volumes:
-  - name: tmp
-    emptyDir: {}
+# The server's metrics, health and readiness endpoints, and its
+# ServiceMonitor (the library's observability.*). metrics.port, the port of
+# the server's --metrics-addr, defaults to 9091 here.
+observability: {}  # @schema hidden: true
 
-# Additional volumeMounts on the output Deployment definition.
-volumeMounts:
-  - name: tmp
-    mountPath: /tmp
+# The library's OAuth values (oauth.* in its schema): the server's own
+# authorization server, its OpenID Provider, the issuers it trusts and the
+# token storage. Defaults that differ from the library's: OAuth off and Valkey
+# without TLS. Set the keys here; the app.oauth keys are deprecated and read
+# only where the key here is not set.
+oauth: {}  # @schema hidden: true
 
-ciliumNetworkPolicy:
+# The HTTPRoute of the server's public hostname (the library's httpRoute.*).
+# Its rule sets the Gateway API request timeout to 0s, which disables it: the
+# MCP streams outlive any fixed timeout, and Envoy Gateway's default of 15s
+# ends them. A rules list set here replaces this one, timeouts included.
+httpRoute:  # @schema hidden: true
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      timeouts:
+        request: "0s"
+
+# The CiliumNetworkPolicy (the library's ciliumNetworkPolicy.*). The chart
+# writes the rules mcp-prometheus needs; ingress and egress add further rules
+# as written. Ingress admits muster (namespace agent-platform), the Teleport
+# agent (a muster on another cluster reaches the server through it), the
+# gateway's proxies while httpRoute is on, the metrics collectors on the
+# metrics port, and the kubelet's probes. Egress allows the cluster
+# (Prometheus, Mimir, Valkey) and, with OAuth, the world (the identity
+# provider). Set enabled false where Cilium does not run.
+ciliumNetworkPolicy:  # @schema hidden: true
   enabled: true
-  labels: {}  # @schema additionalProperties: true
-  annotations: {}  # @schema additionalProperties: true
-  # Ingress to the server. Muster is the only client: a direct call would skip
-  # its sign-in, audit trail and per-user authorization, and Cilium policies
-  # are additive, so an open rule here could not be narrowed by another policy.
-  # The policy admits `muster`, `teleportPeers`, `gatewayPeers` (while
-  # gatewayAPI.enabled) and
-  # `additionalPeers` on the server port, the
-  # `metricsScrapers` on the port of app.server.metricsAddr while monitoring is
-  # enabled, and the kubelet's probes (the host entity) on every port. Each
-  # peer is a namespace and the labels of its pods.
-  ingress:
-    # The muster this server is registered with.
-    muster:
-      namespace: agent-platform  # @schema minLength: 1
-      matchLabels:  # @schema type: object; minProperties: 1; additionalProperties: {"type": "string"}; skipProperties: true
-        app.kubernetes.io/name: muster
-    # The metrics collectors admitted on the metrics port: the observability
-    # platform's alloy-metrics by default.
-    metricsScrapers:  # @schema item: object; itemRequired: [namespace, matchLabels]; itemProperties: {"namespace": {"type": "string", "minLength": 1}, "matchLabels": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "string"}}}
-      - namespace: kube-system
-        matchLabels:
-          app.kubernetes.io/instance: alloy-metrics
-    # The Teleport agent of this cluster: a muster on another cluster reaches
-    # this server through Teleport application access, and its calls arrive
-    # from the agent.
-    teleportPeers:  # @schema item: object; itemRequired: [namespace, matchLabels]; itemProperties: {"namespace": {"type": "string", "minLength": 1}, "matchLabels": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "string"}}}
-      - namespace: kube-system
-        matchLabels:
-          app: teleport-kube-agent
-    # The proxies of the Gateway the HTTPRoute attaches to, admitted on the
-    # server port while gatewayAPI.enabled: Envoy Gateway's by default.
-    gatewayPeers:  # @schema item: object; itemRequired: [namespace, matchLabels]; itemProperties: {"namespace": {"type": "string", "minLength": 1}, "matchLabels": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "string"}}}
-      - namespace: envoy-gateway-system
-        matchLabels:
-          app.kubernetes.io/name: envoy
-    # Further clients admitted on the server port, e.g. the ingress controller
-    # in front of a public route (ingress.enabled).
-    # Example:
-    #   additionalPeers:
-    #     - namespace: ingress-nginx
-    #       matchLabels:
-    #         app.kubernetes.io/name: ingress-nginx
-    additionalPeers: []  # @schema item: object; itemRequired: [namespace, matchLabels]; itemProperties: {"namespace": {"type": "string", "minLength": 1}, "matchLabels": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "string"}}}
+  ingress: []
+  egress: []
 
-# Monitoring configuration
-monitoring:
-  # Enable the observability HTTP server (/metrics, /healthz, /readyz),
-  # the Service metrics port, and the ServiceMonitor.
+nodeSelector: {}  # @schema hidden: true
+
+tolerations: []  # @schema hidden: true
+
+affinity: {}  # @schema hidden: true
+
+# -- Deprecated: use observability.metrics. Read only where
+# observability.metrics does not set the key.
+monitoring:  # @schema deprecated: true
   enabled: true
   serviceMonitor:
-    # Create a ServiceMonitor for Prometheus Operator auto-discovery.
-    # Requires monitoring.enabled and the Prometheus Operator CRDs to be installed.
     enabled: false
-    # interval: 30s
-    # scrapeTimeout: 10s
-    # Additional labels to add to the ServiceMonitor (e.g. to match a Prometheus selector).
     labels: {}  # @schema additionalProperties: true
-
-nodeSelector: {}  # @schema additionalProperties: true
-
-tolerations: []
-
-affinity: {}  # @schema additionalProperties: true
 
 # Application specific configuration
 app:
@@ -184,162 +133,70 @@ app:
     httpEndpoint: "/mcp"
     # Enable debug logging
     debug: false
-    # Address for the observability HTTP server (/metrics, /healthz, /readyz).
-    metricsAddr: ":9091"
 
-  # OAuth 2.1 configuration (requires --enable-oauth flag and sse/streamable-http transport)
-  oauth:
-    # Enable OAuth 2.1 authentication via the platform identity provider.
+  # -- Deprecated: use oauth (the library's values). Each key here is read only
+  # where the oauth key it maps to is not set, and the whole block is removed
+  # in the next release (docs/chart-values-migration.md).
+  oauth:  # @schema deprecated: true
     enabled: false
 
-    # Identity provider: dex | google. Rendered as OAUTH_PROVIDER.
-    #   dex    — Dex OIDC. Set OAUTH_DEX_ISSUER_URL and OAUTH_DEX_CLIENT_ID via app.env,
-    #            the client secret via dexClientSecret (or existingSecret).
-    #   google — Google OAuth. Set google.clientID and googleClientSecret
-    #            (or existingSecret). Google issues no groups claim, so pair it
-    #            with app.tenancy.mode "none" (or "static" with a tenant list).
-    provider: dex
+    # The OpenID Provider: Dex only. Its issuer and client ID come from
+    # DEX_ISSUER_URL and DEX_CLIENT_ID in app.env.
+    provider: dex  # @schema enum: [dex]
 
-    # Public callback URL of this server, e.g.
-    # https://mcp-prometheus.example.com/oauth/callback. Rendered as
-    # OAUTH_DEX_REDIRECT_URL or OAUTH_GOOGLE_REDIRECT_URL when set. With dex it
-    # defaults to OAUTH_ISSUER plus /oauth/callback; google requires it. The
-    # deprecated DEX_REDIRECT_URL in app.env is still read when this is empty.
+    # This server's callback URL, rendered as OAUTH_DEX_REDIRECT_URL unless it
+    # is OAUTH_ISSUER plus /oauth/callback, the default. DEX_REDIRECT_URL in
+    # app.env is read when this is empty.
     redirectURL: ""
 
-    # Google OAuth client (provider: google). The client ID is not secret and is
-    # rendered as the OAUTH_GOOGLE_CLIENT_ID env var.
-    google:
-      clientID: ""
-
-    # Reference an existing Secret instead of creating one.
-    # When set, app.oauth.dexClientSecret, app.oauth.googleClientSecret and
-    # app.oauth.encryptionKey are ignored. The Secret must contain the keys:
-    #   OAUTH_DEX_CLIENT_SECRET     (provider dex)    or
-    #   OAUTH_GOOGLE_CLIENT_SECRET  (provider google),
-    #   OAUTH_ENCRYPTION_KEY, and optionally OAUTH_VALKEY_PASSWORD.
-    # The deprecated keys DEX_CLIENT_SECRET, GOOGLE_CLIENT_SECRET,
-    # MCP_OAUTH_ENCRYPTION_KEY and VALKEY_PASSWORD are still read, with a
-    # warning; a key set under both names is read under its new name.
-    # The server reads the Secret at start and never again; see
-    # existingSecretChecksum for how a rotation reaches it.
+    # Existing Secret with the Dex client secret under DEX_CLIENT_SECRET and
+    # the encryption key under MCP_OAUTH_ENCRYPTION_KEY. When set,
+    # dexClientSecret and encryptionKey are ignored.
     existingSecret: ""
 
-    # Revision mark of existingSecret. The pod template carries a
-    # checksum/oauth-secret annotation so the server rolls when its credentials
-    # change: for a chart-rendered Secret the SHA-256 of the Secret's data, for
-    # an existing Secret, which the chart cannot read, this value verbatim.
-    # Whoever rotates the Secret changes this value in the same change (a hash
-    # over the new data, a counter, a date). While it is empty, a rotation of
-    # the existing Secret alone leaves the running server on the old values.
-    existingSecretChecksum: ""
-
-    # Dex OAuth client secret (provider: dex; stored in a chart-created Secret
-    # under the key OAUTH_DEX_CLIENT_SECRET)
+    # Dex client secret, in the chart-rendered Secret <fullname>-oauth under
+    # OAUTH_DEX_CLIENT_SECRET.
     dexClientSecret: ""
 
-    # Google OAuth client secret (provider: google; stored in a chart-created
-    # Secret under the key OAUTH_GOOGLE_CLIENT_SECRET)
-    googleClientSecret: ""
-
-    # AES-256-GCM encryption key for token storage: 32 random bytes,
-    # base64-encoded. Generate with: openssl rand -base64 32
-    # A hex-encoded key (openssl rand -hex 32) is accepted as well.
+    # Token encryption key, in the chart-rendered Secret under
+    # OAUTH_ENCRYPTION_KEY: 32 random bytes, base64-encoded
+    # (openssl rand -base64 32) or hex-encoded (openssl rand -hex 32).
     encryptionKey: ""
 
-    # Allow unauthenticated dynamic client registration (RFC 7591).
-    # Set to true for MCP Inspector / local development only.
-    # MUST remain false in production.
-    allowPublicRegistration: false
-
     # -- Deprecated, no effect: the configured issuer host may resolve to a
-    # private address without it; list any other JWKS host in
-    # allowPrivateIPJWKSHosts.
+    # private address without it.
     allowPrivateIPJWKS: false  # @schema deprecated: true
-    # -- Hosts, other than the issuer's own, whose JWKS may resolve to an
-    # RFC 1918 or RFC 4193 address: a jwks_uri the IdP's discovery document puts
-    # on another host. Exact hostnames, no port. The issuer host needs no entry.
-    # Loopback and link-local stay refused.
-    allowPrivateIPJWKSHosts: []  # @schema item: string
-    # -- Deprecated, no effect. Refused from v0.17.0.
-    allowPrivateURLs: false  # @schema deprecated: true
 
-    # Secret holding a PEM CA certificate used to verify TLS for Dex and JWKS
-    # endpoints. Required on installations where Dex is served with a
-    # certificate from a private/internal CA. The CA is added on top of the
-    # system trust store. Leave name empty to use the system trust store alone.
+    # Secret with the PEM CA certificate of Dex's TLS endpoints, added to the
+    # system trust store. Leave name empty for the system trust store alone.
     dexCASecret:
       name: ""
       key: "ca.crt"
 
-    # Token storage backend
+    # Token storage
     storage:
-      # "memory" (default, no persistence) or "valkey"
-      type: memory
+      # "memory" (no persistence) or "valkey"
+      type: memory  # @schema enum: [memory, valkey]
       valkey:
-        # Valkey address, host:port (required when type is "valkey")
+        # Valkey address, host:port
         url: ""
-        # Password, stored in the chart-rendered OAuth Secret as OAUTH_VALKEY_PASSWORD
-        password: ""
-        # Existing Secret with the Valkey password, e.g. the Secret the Valkey
-        # deployment reads its ACL users from. Takes precedence over password
-        # and over an OAUTH_VALKEY_PASSWORD or VALKEY_PASSWORD key in
-        # app.oauth.existingSecret.
+        # Existing Secret with the Valkey password, under secretKeyPassword
         existingSecret: ""
-        # Key of the password in existingSecret
         secretKeyPassword: "valkey-password"
         tlsEnabled: false
+        # Prefix of the stored keys
+        # (oauth.authorizationServer.storage.valkey.keyPrefix). Changing it
+        # drops the stored sessions.
         keyPrefix: "mcp-prometheus:"
 
-    # Trusted Audiences for SSO Token Forwarding
-    # When users connect through upstream aggregators (like muster), they may have
-    # already authenticated. This setting allows mcp-prometheus to accept tokens
-    # issued to those trusted upstream services, enabling Single Sign-On (SSO).
-    #
-    # How it works:
-    #   - When a trusted audience is detected, the token is validated via JWT/JWKS
-    #   - The IdP's JWKS endpoint is fetched to verify the token signature
-    #   - Tokens MUST still be from the configured provider's issuer (Dex or Google)
-    #   - Only explicitly listed client IDs are trusted
-    #
-    # Example: ["muster-client", "my-aggregator-client"]
-    # Default: [] (only accept tokens issued directly to this server's client_id)
-    trustedAudiences: []
+    # The client IDs whose Dex ID tokens this server accepts as bearer tokens:
+    # the clients that forward the person's ID token, such as muster. Read as
+    # an oauth.resourceServer.trustedIssuers entry for the OpenID Provider,
+    # with requireResourceAccessTokens false, where oauth.resourceServer sets
+    # neither.
+    trustedAudiences: []  # @schema item: string
 
-    # -- Access token format: "opaque" or "jwt". Rendered as
-    # OAUTH_ACCESS_TOKEN_FORMAT. Exchanging ID-JAGs for access tokens (a resourceServer.trustedIssuers
-    # entry with idPAuthorizationServer) requires "jwt". JWT access tokens are
-    # signed with a key derived from the encryption key, so replicas that share
-    # it sign alike.
-    accessTokenFormat: opaque  # @schema enum: [opaque, jwt]
-
-    # Trust in external issuers. Their JWTs are accepted as bearer tokens
-    # (RFC 9068 access tokens whose aud names an entry's audiences) and, for an
-    # entry with idPAuthorizationServer, as ID-JAG grants at the token endpoint.
-    resourceServer:
-      # -- Issuers whose JWTs this server accepts, rendered as
-      # OAUTH_TRUSTED_ISSUERS. Each entry takes issuer, jwksURI and audiences
-      # (required; the accepted aud of bearer tokens, normally the MCP endpoint
-      # URL; an ID-JAG's aud is this server's issuer and is checked apart) and optionally subjectClaim, acceptedTypHeaders,
-      # allowedClaims, allowPrivateIPJWKSHosts, openIDProvider,
-      # idPAuthorizationServer and certificateAuthority, the PEM CA of the JWKS
-      # endpoint as {secretKeyRef: {name, key}} or {configMapKeyRef: {name, key}}.
-      # idPAuthorizationServer: true lets a client such as muster exchange the
-      # issuer's Identity Assertion JWT Authorization Grants (ID-JAGs) for an
-      # access token of this server; it requires accessTokenFormat jwt. The list
-      # is a trust anchor: set it only in the release's own values.
-      trustedIssuers: []  # @schema item: object; itemRequired: [issuer, jwksURI, audiences]; itemProperties: {"issuer": {"type": "string", "minLength": 1}, "jwksURI": {"type": "string", "minLength": 1}, "audiences": {"type": "array", "minItems": 1, "items": {"type": "string"}}, "subjectClaim": {"type": "string"}, "acceptedTypHeaders": {"type": "array", "items": {"type": "string"}}, "allowedClaims": {"type": "object", "additionalProperties": {"type": "string"}}, "allowPrivateIPJWKSHosts": {"type": "array", "items": {"type": "string"}}, "openIDProvider": {"type": "boolean"}, "idPAuthorizationServer": {"type": "boolean"}, "certificateAuthority": {"type": "object", "additionalProperties": false, "properties": {"secretKeyRef": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1}, "key": {"type": "string"}}, "additionalProperties": false}, "configMapKeyRef": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1}, "key": {"type": "string"}}, "additionalProperties": false}}}}
-
-    # Client ID Metadata Documents: clients identified by the HTTPS URL of their
-    # metadata document. This server always accepts them.
-    clientIDMetadataDocuments:
-      # -- Documents used as configured instead of fetched, rendered as
-      # OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS, for installations
-      # that cannot reach a client's document host. Copy each from its live URL
-      # and review it; a changed list rolls the pods.
-      preRegistered: []  # @schema item: object; itemRequired: [client_id]; itemProperties: {"client_id": {"type": "string", "minLength": 1}}; itemAdditionalProperties: true
-
-  # Tenancy resolution configuration (only relevant when app.oauth.enabled: true).
+  # Tenancy resolution configuration (only relevant when oauth.enabled: true).
   tenancy:
     # Resolution mode.
     #   grafana-organization — read GrafanaOrganization CRDs from Kubernetes (default).
@@ -363,11 +220,15 @@ app:
       #       - prod-us
       #     team-dev:
       #       - staging
-      groups: {}
+      groups: {}  # @schema additionalProperties: {"type": "array", "items": {"type": "string"}}
 
-  # Environment variables for Prometheus configuration
-  # These can be used to provide default Prometheus settings
-  env: []
+  # -- Deprecated: use extraEnv (the library's). Environment variables of the
+  # server, such as the Prometheus and Alertmanager settings below. The OAuth
+  # names MCP_OAUTH_ISSUER, DEX_ISSUER_URL, DEX_CLIENT_ID and DEX_REDIRECT_URL
+  # (or their OAUTH_* names) are read as oauth.authorizationServer.issuer,
+  # openIDProvider.issuer, openIDProvider.client.id and the callback where
+  # those are not set, and are not passed on.
+  env: []  # @schema deprecated: true; item: object; itemAdditionalProperties: true
     # - name: PROMETHEUS_URL
     #   value: "http://prometheus:9090"
     # - name: PROMETHEUS_ORGID
@@ -400,66 +261,15 @@ app:
     #   value: "http://otel-collector:4318"
     # - name: OTEL_SERVICE_NAME
     #   value: "mcp-prometheus"
-    # OAuth non-secret env vars (when app.oauth.enabled: true)
-    # - name: OAUTH_ISSUER
-    #   value: "https://mcp-prometheus.example.com"
-    # - name: OAUTH_STORAGE_BACKEND
-    #   value: "memory"
-    # Provider dex (app.oauth.provider: dex):
-    # - name: OAUTH_DEX_ISSUER_URL
-    #   value: "https://dex.example.com"
-    # - name: OAUTH_DEX_CLIENT_ID
-    #   value: "mcp-prometheus"
-    # Callback URL: app.oauth.redirectURL, or OAUTH_ISSUER plus /oauth/callback.
-
-# Gateway API HTTPRoute configuration.
-# Use this instead of (or alongside) ingress when your cluster uses
-# the Kubernetes Gateway API (e.g. Envoy Gateway, Istio, Cilium).
+# -- Deprecated: use httpRoute.
 gatewayAPI:
-  enabled: false
-  httpRoute:
-    # parentRefs is required when gatewayAPI.enabled is true.
-    # Example:
-    #   parentRefs:
-    #     - name: my-gateway
-    #       namespace: gateway-system
-    parentRefs: []
-
-    # Optional hostnames to restrict which hosts this route accepts.
-    hostnames: []
-
-    # Additional labels for the HTTPRoute resource.
-    labels: {}
-
-    # Additional annotations for the HTTPRoute resource.
-    annotations: {}
-
-    # Custom routing rules. If empty, a default rule forwarding all
-    # traffic (PathPrefix: /) to the MCP service is created.
-    # Example — separate MCP and OAuth paths:
-    #   rules:
-    #     - matches:
-    #         - path:
-    #             type: PathPrefix
-    #             value: /
-    rules: []
-
-  # BackendTrafficPolicy configuration (Envoy Gateway specific)
-  # Configures backend connection behavior like timeouts.
-  # Only applies when using Envoy Gateway as the Gateway implementation.
-  backendTrafficPolicy:
-    # Enable BackendTrafficPolicy resource
+  # -- Deprecated: use httpRoute.enabled.
+  enabled: false  # @schema deprecated: true
+  # -- Deprecated: use httpRoute.parentRefs and httpRoute.hostnames.
+  httpRoute:  # @schema deprecated: true
+    parentRefs: []  # @schema item: object; itemAdditionalProperties: true
+    hostnames: []  # @schema item: string
+  # -- Deprecated, no effect: the route's rule carries the request timeout
+  # (httpRoute.rules[].timeouts), so no BackendTrafficPolicy is rendered.
+  backendTrafficPolicy:  # @schema deprecated: true
     enabled: false
-
-    # Request timeout for backend connections.
-    # Set to "0s" to disable the timeout entirely, which is required for
-    # long-lived SSE/streaming connections used by the MCP protocol.
-    # Without this, Envoy Gateway applies a default 15s timeout that
-    # kills SSE connections.
-    timeout: "0s"
-
-    # Additional annotations for the BackendTrafficPolicy
-    annotations: {}
-
-    # Additional labels for the BackendTrafficPolicy
-    labels: {}

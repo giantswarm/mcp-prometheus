@@ -2,7 +2,7 @@
 #
 #    devctl
 #
-#    https://github.com/giantswarm/devctl/blob/08cf9cfe6e8b1820eddf8714e4b7dc4f53fd7a16/pkg/gen/input/precommit/internal/file/pre-commit-config.yaml.template
+#    https://github.com/giantswarm/devctl/blob/aaad9b704f02c1f1011f72ee280562330b138631/pkg/gen/input/precommit/internal/file/pre-commit-config.yaml.template
 #
 minimum_pre_commit_version: '2.17'
 default_install_hook_types: [pre-commit, commit-msg]
@@ -152,13 +152,20 @@ repos:
   # guard only checked that *a* plugin existed, never which version, so a wrong version
   # printed "Passed" locally while rewriting the committed schema (v2.6.0 alone strips 41
   # lines from hello-world-app's) and CI then rejected it.
+  #
+  # helm/mcp-prometheus/.schema.yaml references the values schema of dependency helm-mcp-lib at
+  # its root (schemaRoot.ref), so the hook also runs when Chart.yaml or Chart.lock
+  # changes. Unless the dependency's directory exists, the hook puts it there for the
+  # generator -- the version Chart.lock pins (the Chart.yaml version without one), fetched
+  # with `helm pull`, or copied from its file:// directory -- and removes it on exit. No
+  # other dependency is fetched. The directory is helm/mcp-prometheus/charts/helm-mcp-lib.
   - repo: local
     hooks:
       - id: helm-schema-mcp-prometheus
         name: "verify helm/mcp-prometheus/values.schema.json is up to date"
         language: golang
-        additional_dependencies: ['github.com/giantswarm/schemalint/v2@v2.6.3', 'github.com/losisin/helm-values-schema-json/v2@v2.6.1']
-        files: ^helm/mcp-prometheus/(values\.yaml|\.schema\.yaml|values\.schema\.json|zz_generated\.app-platform\.values\.yaml)$
+        additional_dependencies: ['github.com/giantswarm/schemalint/v2@v2.6.3', 'github.com/losisin/helm-values-schema-json/v2@v2.6.1', 'helm.sh/helm/v4/cmd/helm@v4.3.1']
+        files: ^(helm/mcp-prometheus/(values\.yaml|\.schema\.yaml|values\.schema\.json|zz_generated\.app-platform\.values\.yaml|Chart\.yaml|Chart\.lock)|helm/mcp-prometheus/charts/helm-mcp-lib/schemas/.*)$
         pass_filenames: false
         require_serial: true
         entry: sh -c
@@ -166,7 +173,32 @@ repos:
           - |
             set -e
             tmp=$(mktemp)
-            trap 'rm -f "$tmp"' EXIT
+            deps=$(mktemp -d)
+            trap 'rm -rf "$tmp" "$deps"' EXIT
+            dep='helm/mcp-prometheus/charts/helm-mcp-lib'
+            if [ ! -e "$dep" ]; then
+              source=$(python3 -c 'import os,re,sys; c,n=sys.argv[1],sys.argv[2]; r=lambda p: open(p,encoding="utf-8").read() if os.path.exists(p) else ""; ds=lambda t: [dict((k,v.strip(chr(34)+chr(39))) for k,v in re.findall(r"^[ \t]*(name|version|repository):[ \t]*(.*?)[ \t]*$",i,re.M)) for m in [re.search(r"^dependencies:[ \t]*\n((?:[ \t-].*\n?|[ \t]*\n)*)",t,re.M)] if m for i in re.split(r"^[ \t]*-[ \t]+",m.group(1),flags=re.M)[1:]]; hit=[d for f in ("Chart.lock","Chart.yaml") for d in ds(r(os.path.join(c,f))) if d.get("name")==n][:1]; hit or sys.exit("helm-schema: no dependency "+n+" in "+c+"/Chart.yaml"); print(hit[0].get("repository",""),hit[0].get("version",""))' helm/mcp-prometheus 'helm-mcp-lib')
+              set -- $source
+              case "$1" in
+                oci://*) helm pull "${1%/}"/'helm-mcp-lib' --version "$2" -d "$deps" >/dev/null ;;
+                http://*|https://*) helm pull 'helm-mcp-lib' --repo "$1" --version "$2" -d "$deps" >/dev/null ;;
+                file://*) ;;
+                *)
+                  printf '%s\n' "dependency helm-mcp-lib of helm/mcp-prometheus has repository $1, which the hook cannot fetch" >&2
+                  exit 1
+                  ;;
+              esac
+              trap 'rm -rf "$tmp" "$deps" "$dep"; rmdir helm/mcp-prometheus/charts 2>/dev/null || true' EXIT
+              mkdir -p helm/mcp-prometheus/charts
+              case "$1" in
+                file://*) cp -R "helm/mcp-prometheus/${1#file://}" "$dep" ;;
+                *)
+                  mkdir "$deps/chart"
+                  tar -xzf "$deps"/*.tgz -C "$deps/chart"
+                  mv "$deps/chart"/'helm-mcp-lib' "$dep"
+                  ;;
+              esac
+            fi
             helm-values-schema-json --config helm/mcp-prometheus/.schema.yaml -o "$tmp"
             python3 -c 'import json,sys; h=lambda o: {**{k:v for k,v in o.items() if k!="additionalProperties"},"unevaluatedProperties":False} if ("$ref" in o and o.get("additionalProperties") is False) else o; p=sys.argv[1]; f=open(p,encoding="utf-8"); d=json.load(f,object_hook=h); f.close(); f=open(p,"w",encoding="utf-8"); json.dump(d,f); f.close()' "$tmp"
             schemalint normalize "$tmp" -o "$tmp" --force
@@ -186,7 +218,7 @@ repos:
   # writes to the repo's own charts, so the vendored subtree stays untouched
   # like it does for the base hooks above.
   - repo: https://github.com/norwoodj/helm-docs
-    rev: "v1.14.2"
+    rev: "v1.15.1"
     hooks:
       - id: helm-docs
         # The upstream script hook uses helm-docs from PATH. Build this rev

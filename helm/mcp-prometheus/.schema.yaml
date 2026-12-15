@@ -35,4 +35,8 @@ noAdditionalProperties: true
 noDefaultGlobal: false
 
 schemaRoot:
-  additionalProperties: false
+  # The chart's own: devctl keeps it when it regenerates this file. The values schema
+  # of a dependency in Chart.yaml, charts/<dependency>/<path> relative to this file.
+  # noAdditionalProperties closes the root with unevaluatedProperties: false, which,
+  # unlike additionalProperties, sees the keys the reference contributes.
+  ref: charts/helm-mcp-lib/schemas/values.schema.json

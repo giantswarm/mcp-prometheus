@@ -1,9 +1,8 @@
+{{- include "mcp-prometheus.resolveValues" . -}}
 1. Get the application URL by running these commands:
-{{- if .Values.ingress.enabled }}
-{{- range $host := .Values.ingress.hosts }}
-  {{- range .paths }}
-  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host.host }}{{ .path }}
-  {{- end }}
+{{- if .Values.httpRoute.enabled }}
+{{- range .Values.httpRoute.hostnames }}
+  https://{{ . }}
 {{- end }}
 {{- else if contains "NodePort" .Values.service.type }}
   export NODE_PORT=$(kubectl get --namespace {{ .Release.Namespace }} -o jsonpath="{.spec.ports[0].nodePort}" services {{ include "mcp-prometheus.fullname" . }})
@@ -15,7 +14,7 @@
   export SERVICE_IP=$(kubectl get svc --namespace {{ .Release.Namespace }} {{ include "mcp-prometheus.fullname" . }} --template "{{"{{ range (index .status.loadBalancer.ingress 0) }}{{.}}{{ end }}"}}")
   echo http://$SERVICE_IP:{{ .Values.service.port }}
 {{- else if contains "ClusterIP" .Values.service.type }}
-  export POD_NAME=$(kubectl get pods --namespace {{ .Release.Namespace }} -l "{{ include "mcp-prometheus.selectorLabels" . }}" -o jsonpath="{.items[0].metadata.name}")
+  export POD_NAME=$(kubectl get pods --namespace {{ .Release.Namespace }} -l "app.kubernetes.io/name={{ include "mcp-prometheus.name" . }},app.kubernetes.io/instance={{ .Release.Name }}" -o jsonpath="{.items[0].metadata.name}")
   export CONTAINER_PORT=$(kubectl get pod --namespace {{ .Release.Namespace }} $POD_NAME -o jsonpath="{.spec.containers[0].ports[0].containerPort}")
   echo "Visit http://127.0.0.1:8080 to use your application"
   kubectl --namespace {{ .Release.Namespace }} port-forward $POD_NAME 8080:$CONTAINER_PORT
@@ -34,11 +33,9 @@
 3. Connection Information:
    {{- if eq .Values.app.server.transport "streamable-http" }}
    The MCP server is available via HTTP at:
-   {{- if .Values.ingress.enabled }}
-   {{- range $host := .Values.ingress.hosts }}
-   {{- range .paths }}
-   - http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host.host }}{{ .path }}{{ $.Values.app.server.httpEndpoint }}
-   {{- end }}
+   {{- if .Values.httpRoute.enabled }}
+   {{- range .Values.httpRoute.hostnames }}
+   - https://{{ . }}{{ $.Values.app.server.httpEndpoint }}
    {{- end }}
    {{- else }}
    - Use port-forwarding to access: kubectl port-forward svc/{{ include "mcp-prometheus.fullname" . }} 8080:{{ .Values.service.port }}
@@ -46,11 +43,9 @@
    {{- end }}
    {{- else if eq .Values.app.server.transport "sse" }}
    The MCP server is available via SSE at:
-   {{- if .Values.ingress.enabled }}
-   {{- range $host := .Values.ingress.hosts }}
-   {{- range .paths }}
-   - http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host.host }}{{ .path }}{{ $.Values.app.server.sseEndpoint }}
-   {{- end }}
+   {{- if .Values.httpRoute.enabled }}
+   {{- range .Values.httpRoute.hostnames }}
+   - https://{{ . }}{{ $.Values.app.server.sseEndpoint }}
    {{- end }}
    {{- else }}
    - Use port-forwarding to access: kubectl port-forward svc/{{ include "mcp-prometheus.fullname" . }} 8080:{{ .Values.service.port }}
@@ -85,13 +80,15 @@
 
 6. Health Monitoring:
    {{- if ne .Values.app.server.transport "stdio" }}
-   The deployment includes intelligent MCP-specific health probes:
-   - Liveness Probe: Tests MCP JSON-RPC functionality every {{ .Values.livenessProbe.periodSeconds | default 30 }}s
-   - Readiness Probe: Verifies MCP tools/list endpoint every {{ .Values.readinessProbe.periodSeconds | default 10 }}s
+   {{- if .Values.observability.metrics.enabled }}
+   The probes call /healthz (liveness, startup) and /readyz (readiness) on the metrics port.
+   {{- else }}
+   The probes check that the http port accepts connections.
+   {{- end }}
 
    Monitor application health using:
    - Pod status: kubectl get pods -n {{ .Release.Namespace }}
-   - Health probe status: kubectl describe pod -n {{ .Release.Namespace }} -l "{{ include "mcp-prometheus.selectorLabels" . }}"
+   - Health probe status: kubectl describe pod -n {{ .Release.Namespace }} -l "app.kubernetes.io/name={{ include "mcp-prometheus.name" . }},app.kubernetes.io/instance={{ .Release.Name }}"
    - Application logs: kubectl logs deployment/{{ include "mcp-prometheus.fullname" . }} -n {{ .Release.Namespace }}
    {{- else }}
    NOTE: Health probes are disabled for stdio transport mode.
@@ -105,3 +102,8 @@
    - Project: https://github.com/giantswarm/mcp-prometheus
    - Documentation: https://github.com/giantswarm/mcp-prometheus/blob/main/README.md
    - Helm Chart README: https://github.com/giantswarm/mcp-prometheus/blob/main/helm/mcp-prometheus/README.md
+{{- with include "mcp-prometheus.deprecations" . }}
+
+Deprecated values in use, removed in the next release (docs/chart-values-migration.md):
+{{- . }}
+{{- end }}

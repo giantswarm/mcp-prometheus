@@ -39,6 +39,12 @@ test-ci-push: ## Run 'act' to simulate CI checks for a push to main
 
 HELM_UNITTEST_VERSION := 1.0.3
 
+.PHONY: helm-dependencies
+helm-dependencies: ## Fetch helm-mcp-lib at the version Chart.lock pins.
+	helm dependency build helm/mcp-prometheus
+
+helm-lint helm-unittest: helm-dependencies
+
 .PHONY: helm-lint
 helm-lint: ## Lint the chart.
 	helm lint helm/mcp-prometheus

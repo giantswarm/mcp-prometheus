@@ -29,7 +29,7 @@ The server then resolves the authenticated user's Mimir tenant IDs and enforces 
 - [Transport modes](#transport-modes)
 - [OAuth 2.1 authentication](#oauth-21-authentication)
   - [Full OAuth flow](#full-oauth-flow)
-  - [SSO token forwarding (trustedAudiences)](#sso-token-forwarding-trustedaudiences)
+  - [SSO token forwarding (deprecated)](#sso-token-forwarding-deprecated)
   - [Access tokens from ID-JAGs (trustedIssuers)](#access-tokens-from-id-jags-trustedissuers)
 - [Multi-tenancy](#multi-tenancy)
   - [GrafanaOrganization mode (default)](#grafanaorganization-mode-default)
@@ -312,12 +312,12 @@ verification is still enforced.
 
 When the issuer's discovery document puts `jwks_uri` on another host that resolves to an
 RFC 1918 or RFC 4193 address, list that host in `OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS`
-(comma-separated; Helm `app.oauth.allowPrivateIPJWKSHosts`). Entries are exact hostnames,
+(comma-separated; Helm: the issuer entry's `allowPrivateIPJWKSHosts`, or `extraEnv`). Entries are exact hostnames,
 without port. The issuer host needs no entry. Loopback and link-local addresses stay refused
 for a listed host.
 
-`MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS` and Helm `app.oauth.allowPrivateIPJWKS` are deprecated and
-have no effect; setting them to `true` logs a warning. Use
+`MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS` is deprecated and has no effect; setting it to `true` logs a
+warning. The chart no longer renders it from `app.oauth.allowPrivateIPJWKS`. Use
 `OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS` for a JWKS host other than the issuer's.
 
 See [migration instructions](docs/private-jwks-migration.md) for obsolete private-URL settings.
@@ -337,17 +337,22 @@ OAUTH_DEX_CA_FILE=/etc/ssl/certs/dex-ca/ca.crt
 In Helm, reference a Secret holding the CA certificate:
 
 ```yaml
-app:
-  oauth:
-    dexCASecret:
-      name: mcp-prometheus-dex-ca
-      key: ca.crt
+oauth:
+  authorizationServer:
+    openIDProvider:
+      certificateAuthority:
+        secretKeyRef:
+          name: mcp-prometheus-dex-ca
+          key: ca.crt
 ```
 
-### SSO token forwarding (trustedAudiences)
+### SSO token forwarding (deprecated)
 
 When users connect through an upstream MCP aggregator (e.g. [muster][muster]) that has already authenticated them,
 the aggregator can forward the user's ID token from the platform IdP directly instead of starting a new OAuth flow.
+The MCP authorization specification forbids both accepting a token not issued for this server and passing a
+token on, and mcp-oauth 2.0 removes this mode: an aggregator gets an access token for this server instead,
+for example by exchanging an ID-JAG ([Access tokens from ID-JAGs](#access-tokens-from-id-jags-trustedissuers)).
 
 [muster]: https://github.com/giantswarm/muster
 
@@ -355,6 +360,23 @@ Configure `OAUTH_TRUSTED_AUDIENCES` with a comma-separated list of the aggregato
 
 ```bash
 OAUTH_TRUSTED_AUDIENCES=muster-client,my-aggregator
+```
+
+In Helm, list the OpenID Provider in `oauth.resourceServer.trustedIssuers` with the aggregator's client IDs
+as `audiences`, and set `requireResourceAccessTokens` to false. An ID token's `aud` is the client ID it was
+issued to, and Dex keeps the requesting client in `aud`, so muster is listed by its own client ID:
+
+```yaml
+oauth:
+  resourceServer:
+    requireResourceAccessTokens: false
+    trustedIssuers:
+      - issuer: https://dex.mc.example.io
+        jwksURI: https://dex.mc.example.io/keys
+        audiences: [muster-client]
+        openIDProvider: true
+        acceptedTypHeaders: ["", "JWT"]
+        allowPrivateIPJWKSHosts: [dex.mc.example.io]
 ```
 
 mcp-prometheus will:
@@ -567,17 +589,21 @@ Large query results are automatically truncated with guidance for the AI to refi
 
 ### Ingress callers
 
-The chart's CiliumNetworkPolicy admits only these callers; a direct call from any other pod is dropped, so it cannot skip muster's sign-in, audit trail and per-user authorization. Dropping one cuts that path off, so each has a render test (`helm/mcp-prometheus/tests/ciliumnetworkpolicy_test.yaml`).
+The chart's CiliumNetworkPolicy (helm-mcp-lib's, with the rules below written by the chart) admits only these callers; a direct call from any other pod is dropped, so it cannot skip muster's sign-in, audit trail and per-user authorization. Dropping one cuts that path off, so each has a render test (`helm/mcp-prometheus/tests/ciliumnetworkpolicy_test.yaml`).
 
-| Caller | Port | Admitted by | Why |
+| Caller | Port | Admitted | Why |
 |---|---|---|---|
-| muster (`agent-platform`) | server | `ciliumNetworkPolicy.ingress.muster` | The client of this server: it signs users in and forwards their calls. |
-| teleport-kube-agent (`kube-system`) | server | `ciliumNetworkPolicy.ingress.teleportPeers` | A muster on another cluster reaches this server through Teleport application access, and its calls arrive from the agent. |
-| the Gateway's proxies (`envoy-gateway-system`) | server | `ciliumNetworkPolicy.ingress.gatewayPeers`, while `gatewayAPI.enabled` | They carry the HTTPRoute's traffic to the server. |
-| alloy-metrics (`kube-system`) | metrics | `ciliumNetworkPolicy.ingress.metricsScrapers`, while `monitoring.enabled` | It scrapes the metrics endpoint. |
-| the kubelet (host entity) | all | always | Liveness and readiness probes. |
+| muster (`agent-platform`) | http | always | The client of this server: it signs users in and forwards their calls. |
+| teleport-kube-agent (`kube-system`) | http | always | A muster on another cluster reaches this server through Teleport application access, and its calls arrive from the agent. |
+| the Gateway's proxies (`envoy-gateway-system`) | http | while `httpRoute.enabled` | They carry the HTTPRoute's traffic to the server. |
+| alloy-metrics (`kube-system`) | metrics | while `observability.metrics.enabled` | It scrapes the metrics endpoint. |
+| the kubelet (host entity: its own node) | http, metrics | always | Liveness, readiness and startup probes. |
 
-Further clients on the server port go into `ciliumNetworkPolicy.ingress.additionalPeers`.
+Further rules go into `ciliumNetworkPolicy.ingress` and `ciliumNetworkPolicy.egress`, each item a CiliumNetworkPolicy rule as written.
+
+### Chart values
+
+The chart renders its objects with the [helm-mcp-lib](https://github.com/giantswarm/helm-mcp-lib) library chart, and its OAuth settings are the library's `oauth` values. The keys of earlier releases still work for one release; [the migration table](docs/chart-values-migration.md) maps each to its replacement.
 
 ### Releases
 
@@ -586,44 +612,56 @@ Every releasable merge to `main` cuts a release candidate (`vX.Y.Z-rc.N`, a pre-
 ### Minimal (no OAuth)
 
 ```yaml
-app:
-  env:
-    - name: PROMETHEUS_URL
-      value: "http://mimir-gateway.monitoring:8080/prometheus"
-    - name: PROMETHEUS_ORGID
-      value: "my-tenant"
+extraEnv:
+  - name: PROMETHEUS_URL
+    value: "http://mimir-gateway.monitoring:8080/prometheus"
+  - name: PROMETHEUS_ORGID
+    value: "my-tenant"
 ```
 
 ### Production with OAuth + GrafanaOrganization tenancy
 
-```yaml
-app:
-  server:
-    transport: streamable-http
+The client secret and the Valkey password come from Secrets of your own; the
+encryption key is generated by the chart and kept across upgrades.
 
-  oauth:
-    enabled: true
-    dexClientSecret: "..."        # stored in K8s Secret
-    encryptionKey: "..."          # openssl rand -base64 32
+```yaml
+oauth:
+  enabled: true
+  resourceServer:
+    # Accept the ID tokens muster forwards (deprecated, see SSO token forwarding).
+    requireResourceAccessTokens: false
+    trustedIssuers:
+      - issuer: "https://dex.mc.example.io"
+        jwksURI: "https://dex.mc.example.io/keys"
+        audiences: ["muster-client"]
+        openIDProvider: true
+        acceptedTypHeaders: ["", "JWT"]
+        allowPrivateIPJWKSHosts: ["dex.mc.example.io"]
+  authorizationServer:
+    issuer: "https://mcp-prometheus.mc.example.io"
+    openIDProvider:
+      issuer: "https://dex.mc.example.io"
+      client:
+        id: "mcp-prometheus"
+        secretKeyRef:
+          name: mcp-prometheus-oauth-credentials
+          key: dex-client-secret
     storage:
       type: valkey
       valkey:
-        url: "valkey:6379"
-    trustedAudiences:
-      - muster-client
+        address: "mcp-prometheus-valkey:6379"
+        password:
+          secretKeyRef:
+            name: mcp-prometheus-valkey-auth
+            key: default
 
+app:
   tenancy:
     mode: grafana-organization
 
-  env:
-    - name: OAUTH_ISSUER
-      value: "https://mcp-prometheus.mc.example.io"
-    - name: OAUTH_DEX_ISSUER_URL
-      value: "https://dex.mc.example.io"
-    - name: OAUTH_DEX_CLIENT_ID
-      value: "mcp-prometheus"
-    - name: PROMETHEUS_URL
-      value: "http://mimir-gateway.monitoring:8080/prometheus"
+extraEnv:
+  - name: PROMETHEUS_URL
+    value: "http://mimir-gateway.monitoring:8080/prometheus"
 ```
 
 ### Google provider + single-tenant Prometheus behind muster
@@ -632,37 +670,51 @@ The platform IdP is Google, muster forwards the user's Google ID token
 (`auth.forwardToken: true`), and there are no Mimir tenants to resolve.
 
 ```yaml
-app:
-  oauth:
-    enabled: true
-    provider: google
-    redirectURL: "https://mcp-prometheus.example.io/oauth/callback"
-    google:
-      clientID: "1234567890-abc.apps.googleusercontent.com"   # this server's OAuth client
-    googleClientSecret: "..."   # or existingSecret with key OAUTH_GOOGLE_CLIENT_SECRET
-    encryptionKey: "..."        # openssl rand -base64 32
-    trustedAudiences:
-      - "1234567890-platform.apps.googleusercontent.com"       # the platform client muster logs in with
+oauth:
+  enabled: true
+  resourceServer:
+    requireResourceAccessTokens: false
+    trustedIssuers:
+      - issuer: "https://accounts.google.com"
+        jwksURI: "https://www.googleapis.com/oauth2/v3/certs"
+        audiences: ["1234567890-platform.apps.googleusercontent.com"]   # the platform client muster logs in with
+        openIDProvider: true
+        acceptedTypHeaders: ["JWT"]
+  authorizationServer:
+    issuer: "https://mcp-prometheus.example.io"
+    openIDProvider:
+      type: google
+      client:
+        id: "1234567890-abc.apps.googleusercontent.com"   # this server's OAuth client
+        secretKeyRef:
+          name: mcp-prometheus-oauth-credentials
+          key: google-client-secret
 
+app:
   tenancy:
     mode: none
 
-  env:
-    - name: OAUTH_ISSUER
-      value: "https://mcp-prometheus.example.io"
-    - name: PROMETHEUS_URL
-      value: "http://prometheus-operated.monitoring:9090"
+extraEnv:
+  - name: PROMETHEUS_URL
+    value: "http://prometheus-operated.monitoring:9090"
 ```
 
 ### Production with OAuth + static group mapping
 
 ```yaml
-app:
-  oauth:
-    enabled: true
-    dexClientSecret: "..."
-    encryptionKey: "..."
+oauth:
+  enabled: true
+  authorizationServer:
+    issuer: "https://mcp-prometheus.mc.example.io"
+    openIDProvider:
+      issuer: "https://dex.mc.example.io"
+      client:
+        id: "mcp-prometheus"
+        secretKeyRef:
+          name: mcp-prometheus-oauth-credentials
+          key: dex-client-secret
 
+app:
   tenancy:
     mode: static
     static:
@@ -674,31 +726,8 @@ app:
           - staging
 ```
 
-### Private Dex (internal DNS)
-
-When `OAUTH_DEX_ISSUER_URL` resolves to a private IP:
-
-```yaml
-app:
-  oauth:
-    enabled: true
-    dexClientSecret: "..."
-    encryptionKey: "..."
-```
-
-### Valkey token storage (multi-replica)
-
-```yaml
-app:
-  oauth:
-    storage:
-      type: valkey
-      valkey:
-        url: "valkey.default:6379"
-        password: ""
-        tlsEnabled: false
-        keyPrefix: "mcp-prometheus:"
-```
+The [chart values migration](docs/chart-values-migration.md) maps the keys of earlier
+releases (`app.oauth`, `monitoring`, `gatewayAPI`) to these.
 
 ---
 
