@@ -22,8 +22,8 @@ release sets. The next release removes them.
 | `app.oauth.storage.type` | `oauth.authorizationServer.storage.type` |
 | `app.oauth.storage.valkey.url`, `tlsEnabled` | `oauth.authorizationServer.storage.valkey.address`, `tls` |
 | `app.oauth.storage.valkey.existingSecret`, `secretKeyPassword` | `oauth.authorizationServer.storage.valkey.password.secretKeyRef` |
-| `app.oauth.storage.valkey.keyPrefix` | `extraEnv` `OAUTH_VALKEY_KEY_PREFIX`; mcp-oauth's default is `mcp:` |
-| `app.oauth.trustedAudiences` | `extraEnv` `OAUTH_TRUSTED_AUDIENCES`, while muster forwards the person's ID token |
+| `app.oauth.storage.valkey.keyPrefix` (default `mcp-prometheus:`) | `oauth.authorizationServer.storage.valkey.keyPrefix` (default mcp-oauth's `mcp:`): set the prefix the release used, or its stored sessions are lost |
+| `app.oauth.trustedAudiences` | an `oauth.resourceServer.trustedIssuers` entry for the OpenID Provider with these `audiences`, `openIDProvider: true`, its `jwksURI`, `acceptedTypHeaders: ["", "JWT"]` and, for a private Dex, `allowPrivateIPJWKSHosts`, plus `requireResourceAccessTokens: false` ([SSO token forwarding](../README.md#sso-token-forwarding-deprecated)) |
 | `monitoring.enabled`, `monitoring.serviceMonitor` | `observability.metrics.enabled`, `observability.metrics.serviceMonitor` |
 | `gatewayAPI.enabled`, `gatewayAPI.httpRoute.parentRefs`, `hostnames` | `httpRoute.enabled`, `httpRoute.parentRefs`, `hostnames` |
 | `gatewayAPI.backendTrafficPolicy.enabled` | none: the route's rule carries `timeouts.request: 0s` ([Gateway API HTTPRoute timeouts](https://gateway-api.sigs.k8s.io/api-types/httproute/#timeouts-optional)), so the chart renders no Envoy Gateway BackendTrafficPolicy |
@@ -57,9 +57,8 @@ the ServiceMonitor a 60s interval and the `observability.giantswarm.io/tenant: g
 label. The credentials are mounted as files under `/etc/mcp-oauth` instead of environment
 variables, and the CiliumNetworkPolicy allows DNS through Cilium's DNS proxy. Dynamic
 Client Registration is off (`OAUTH_ENABLE_DYNAMIC_CLIENT_REGISTRATION=false`); without an
-initial access token it registered no client before either. `app.oauth.storage.valkey.keyPrefix`
-defaults to empty, mcp-oauth's `mcp:`, instead of `mcp-prometheus:`: a release on Valkey
-that relied on the old default sets it. With OAuth on,
-`oauth.resourceServer.requireResourceAccessTokens` false (this chart's default while muster
-forwards the person's ID token) and no trusted issuers, the library lists the OpenID
-Provider as a trusted issuer of ID tokens issued to this server's own client ID.
+initial access token it registered no client before either. The forwarded ID tokens of
+`app.oauth.trustedAudiences` are validated as tokens of a trusted issuer rather than through
+`OAUTH_TRUSTED_AUDIENCES`: mcp-oauth audits and counts them as trusted-issuer tokens. With
+the `oauth` keys, `requireResourceAccessTokens` defaults to true, as MCP requires, and the
+chart refuses false without `trustedIssuers`.

@@ -72,10 +72,9 @@ observability: {}  # @schema hidden: true
 
 # The library's OAuth values (oauth.* in its schema): the server's own
 # authorization server, its OpenID Provider, the issuers it trusts and the
-# token storage. Defaults that differ from the library's: OAuth off, Valkey
-# without TLS, and resource access tokens not required, since muster still
-# forwards the person's token. Set the keys here; the app.oauth keys are
-# deprecated and read only where the key here is not set.
+# token storage. Defaults that differ from the library's: OAuth off and Valkey
+# without TLS. Set the keys here; the app.oauth keys are deprecated and read
+# only where the key here is not set.
 oauth: {}  # @schema hidden: true
 
 # The HTTPRoute of the server's public hostname (the library's httpRoute.*).
@@ -185,12 +184,16 @@ app:
         existingSecret: ""
         secretKeyPassword: "valkey-password"
         tlsEnabled: false
-        # Rendered as OAUTH_VALKEY_KEY_PREFIX; mcp-oauth's default is mcp:
-        keyPrefix: ""
+        # Prefix of the stored keys
+        # (oauth.authorizationServer.storage.valkey.keyPrefix). Changing it
+        # drops the stored sessions.
+        keyPrefix: "mcp-prometheus:"
 
-    # Audiences of the forwarded Dex ID tokens this server accepts as bearer
-    # tokens, rendered as OAUTH_TRUSTED_AUDIENCES: the client IDs of the
-    # aggregators (muster) that forward the person's ID token.
+    # The client IDs whose Dex ID tokens this server accepts as bearer tokens:
+    # the clients that forward the person's ID token, such as muster. Read as
+    # an oauth.resourceServer.trustedIssuers entry for the OpenID Provider,
+    # with requireResourceAccessTokens false, where oauth.resourceServer sets
+    # neither.
     trustedAudiences: []  # @schema item: string
 
   # Tenancy resolution configuration (only relevant when oauth.enabled: true).

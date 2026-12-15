@@ -2453,7 +2453,7 @@
                 },
                 "ingress": {
                     "type": "array",
-                    "description": "The ingress rules, each a CiliumNetworkPolicy ingress rule, written as given after the kubelet's probes (the host and remote-node entities on the port named http), which the library always admits. The default admits muster and agentgateway in the release namespace on the container port named http, and alloy-metrics in kube-system on the port named metrics. A list replaces the default. Cilium's CRD validates the rules when the policy is applied.",
+                    "description": "The ingress rules, each a CiliumNetworkPolicy ingress rule, written as given after the kubelet's probes (the host entity on the port named http), which the library always admits. The default admits muster and agentgateway in the release namespace on the container port named http, and alloy-metrics in kube-system on the port named metrics. A list replaces the default. Cilium's CRD validates the rules when the policy is applied.",
                     "items": {
                         "type": "object",
                         "additionalProperties": true
@@ -3176,13 +3176,23 @@
                     "properties": {
                         "rule": {
                             "type": "string",
-                            "description": "Rule is what a tool without its own entry in Tools gets, a tool the\nserver adds later included: Allow, Ask or Block (hidden and refused\nlike a tool's own Block). Unset, such a tool is Allow."
+                            "description": "Rule is what a tool without its own entry in Tools gets, a tool the\nserver adds later included: Allow, Ask or Block (hidden and refused\nlike a tool's own Block). Unset, such a tool is Allow.",
+                            "enum": [
+                                "Allow",
+                                "Ask",
+                                "Block"
+                            ]
                         },
                         "tools": {
                             "type": "object",
                             "description": "Tools maps a tool's own name, as the server lists it (without\nspec.toolPrefix, the family name or muster's x_ prefix), to Allow, Ask\nor Block. An entry wins over Rule.",
                             "additionalProperties": {
-                                "type": "string"
+                                "type": "string",
+                                "enum": [
+                                    "Allow",
+                                    "Ask",
+                                    "Block"
+                                ]
                             },
                             "maxProperties": 512
                         }
@@ -3866,7 +3876,7 @@
                         },
                         "openIDProvider": {
                             "type": "boolean",
-                            "description": "True for the OpenID Provider people sign in with, whose bearers are their ID tokens."
+                            "description": "Accept this issuer's ID tokens as bearer tokens and expose them to the server as the person's ID token, for forwarding (mcp-oauth TrustedIssuer.OpenIDProvider). Needs requireResourceAccessTokens false and acceptedTypHeaders without at+jwt. MCP forbids both accepting a token not issued for the resource and passing it on; mcp-oauth 2.0 removes this."
                         },
                         "subjectClaim": {
                             "type": "string",
@@ -4108,6 +4118,12 @@
                                             "description": "host:port (OAUTH_VALKEY_ADDR); required with type valkey.",
                                             "default": ""
                                         },
+                                        "keyPrefix": {
+                                            "type": "string",
+                                            "description": "Literal prefix for mcp-oauth storage keys (OAUTH_VALKEY_KEY_PREFIX). Empty omits the variable. mcp-oauth defaults to mcp:.",
+                                            "default": "",
+                                            "pattern": "^[^*?\\[\\]\\\\]*$"
+                                        },
                                         "password": {
                                             "type": "object",
                                             "description": "The Valkey password.",
@@ -4127,6 +4143,11 @@
                                             "type": "boolean",
                                             "description": "Connect with TLS (OAUTH_VALKEY_TLS).",
                                             "default": true
+                                        },
+                                        "username": {
+                                            "type": "string",
+                                            "description": "Valkey ACL username (OAUTH_VALKEY_USERNAME). Empty omits the variable. mcp-oauth uses Valkey's default user when no username is supplied.",
+                                            "default": ""
                                         }
                                     }
                                 }
@@ -4177,7 +4198,7 @@
                         },
                         "requireResourceAccessTokens": {
                             "type": "boolean",
-                            "description": "Require access tokens issued for this protected resource (OAUTH_REQUIRE_RESOURCE_ACCESS_TOKENS, MCP authorization, RFC 8707). Set false only for explicit ID-token compatibility; that mode does not meet MCP resource audience binding requirements.",
+                            "description": "Require access tokens issued for this protected resource (OAUTH_REQUIRE_RESOURCE_ACCESS_TOKENS, MCP authorization, RFC 8707). False accepts a token of trustedIssuers whose audiences do not name the resource, such as an ID token through an openIDProvider entry, and is refused without trustedIssuers; that does not meet MCP's resource audience binding.",
                             "default": true
                         },
                         "resource": {
@@ -4187,7 +4208,7 @@
                         },
                         "trustedIssuers": {
                             "type": "array",
-                            "description": "Explicit JWT trust anchors (OAUTH_TRUSTED_ISSUERS), set only by installation administrators. With requireResourceAccessTokens true, accepted access-token audiences must name the protected resource. With false and an empty list, derive ID-token compatibility for authorizationServer.openIDProvider from its client ID and global.identity.kubernetes.audiences.",
+                            "description": "The issuers whose JWTs are accepted as bearer tokens (OAUTH_TRUSTED_ISSUERS): trust anchors, set only by installation administrators. Nothing is trusted that is not listed here. With requireResourceAccessTokens true, an accepted token's audiences must also name the protected resource.",
                             "items": {
                                 "$ref": "#/$defs/oauth.schema.json/$defs/trustedIssuer"
                             },

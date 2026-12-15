@@ -55,11 +55,11 @@ OAUTH_ENCRYPTION_KEY: {{ .Values.app.oauth.encryptionKey | b64enc | quote }}
 {{- end }}
 
 {{/*
-The deprecated OAuth variable names of app.env this chart reads into oauth.*,
-by the oauth key they set. The OAUTH_* names are listed too, so a value set
+The app.env variable names this chart reads into oauth.*, by the oauth key
+they set: the deprecated names and their OAUTH_* replacements, so a value set
 under either name is rendered once, by the library.
 */}}
-{{- define "mcp-prometheus.deprecatedOAuthEnv" -}}
+{{- define "mcp-prometheus.appEnvOAuthNames" -}}
 issuer: [OAUTH_ISSUER, MCP_OAUTH_ISSUER]
 dexIssuer: [OAUTH_DEX_ISSUER_URL, DEX_ISSUER_URL]
 dexClientID: [OAUTH_DEX_CLIENT_ID, DEX_CLIENT_ID]
@@ -86,7 +86,7 @@ these calls this first.
 {{- range $app.env -}}
 {{- if hasKey . "value" }}{{ $_ := set $literal .name (toString .value) }}{{ end -}}
 {{- end -}}
-{{- $names := include "mcp-prometheus.deprecatedOAuthEnv" . | fromYaml -}}
+{{- $names := include "mcp-prometheus.appEnvOAuthNames" . | fromYaml -}}
 {{- $fromEnv := dict -}}
 {{- $consumed := dict -}}
 {{- range $key, $candidates := $names -}}
@@ -101,7 +101,6 @@ these calls this first.
 {{- /* oauth: mcp-prometheus's defaults, then the deprecated app.oauth, then oauth. */ -}}
 {{- $defaults := dict
   "enabled" false
-  "resourceServer" (dict "requireResourceAccessTokens" false)
   "authorizationServer" (dict "storage" (dict "valkey" (dict "tls" false)))
 -}}
 {{- $openIDProvider := dict "type" "dex" "client" dict -}}
@@ -119,6 +118,7 @@ these calls this first.
 {{- $encryptionKey = dict "secretKeyRef" (dict "name" (printf "%s-oauth" $fullname) "key" "OAUTH_ENCRYPTION_KEY") -}}
 {{- end -}}
 {{- $valkey := dict "address" $deprecated.storage.valkey.url "tls" $deprecated.storage.valkey.tlsEnabled -}}
+{{- if $deprecated.enabled }}{{ with $deprecated.storage.valkey.keyPrefix }}{{ $_ := set $valkey "keyPrefix" . }}{{ end }}{{ end -}}
 {{- with $deprecated.storage.valkey.existingSecret -}}
 {{- $_ := set $valkey "password" (dict "secretKeyRef" (dict "name" . "key" ($deprecated.storage.valkey.secretKeyPassword | default "valkey-password"))) -}}
 {{- end -}}
@@ -129,18 +129,34 @@ these calls this first.
 {{- with $fromEnv.issuer }}{{ $_ := set $authorizationServer "issuer" . }}{{ end -}}
 {{- $fromDeprecated := dict "enabled" $deprecated.enabled "authorizationServer" $authorizationServer -}}
 {{- with $encryptionKey }}{{ $_ := set $fromDeprecated "encryptionKey" . }}{{ end -}}
-{{- $oauth := mergeOverwrite $defaults $fromDeprecated (deepCopy (.Values.oauth | default dict)) -}}
+{{- $set := deepCopy (.Values.oauth | default dict) -}}
+{{- $oauth := mergeOverwrite $defaults $fromDeprecated (deepCopy $set) -}}
+
+{{- /* app.oauth.trustedAudiences: the OpenID Provider listed as a trusted issuer of the ID tokens issued to those clients, with resource access tokens not required, where oauth.resourceServer sets neither. Dex serves its keys at <issuer>/keys and signs ID tokens with no typ or JWT. */ -}}
+{{- $setResourceServer := dig "resourceServer" dict $set -}}
+{{- if and $deprecated.enabled $deprecated.trustedAudiences (not (hasKey $setResourceServer "trustedIssuers")) -}}
+{{- $providerIssuer := required "app.oauth.trustedAudiences needs the OpenID Provider's issuer: oauth.authorizationServer.openIDProvider.issuer, or DEX_ISSUER_URL in app.env" (dig "authorizationServer" "openIDProvider" "issuer" "" $oauth) -}}
+{{- $entry := dict
+  "issuer" $providerIssuer
+  "jwksURI" (printf "%s/keys" (trimSuffix "/" $providerIssuer))
+  "audiences" $deprecated.trustedAudiences
+  "openIDProvider" true
+  "acceptedTypHeaders" (list "" "JWT")
+  "allowPrivateIPJWKSHosts" (list (urlParse $providerIssuer).hostname)
+-}}
+{{- with dig "authorizationServer" "openIDProvider" "certificateAuthority" "secretKeyRef" dict $oauth -}}
+{{- if .name }}{{ $_ := set $entry "certificateAuthority" (dict "secretKeyRef" (dict "name" .name "key" (.key | default "ca.crt"))) }}{{ end -}}
+{{- end -}}
+{{- $resourceServer := $oauth.resourceServer | default dict -}}
+{{- $_ := set $resourceServer "trustedIssuers" (list $entry) -}}
+{{- if not (hasKey $setResourceServer "requireResourceAccessTokens") }}{{ $_ := set $resourceServer "requireResourceAccessTokens" false }}{{ end -}}
+{{- $_ := set $oauth "resourceServer" $resourceServer -}}
+{{- end -}}
 {{- $_ := set .Values "oauth" $oauth -}}
 
 {{- /* The server's own env: the deprecated settings without an oauth key, then app.env without the names read into oauth. */ -}}
 {{- $env := list -}}
 {{- if $oauth.enabled -}}
-{{- with $deprecated.trustedAudiences -}}
-{{- $env = append $env (dict "name" "OAUTH_TRUSTED_AUDIENCES" "value" (join "," .)) -}}
-{{- end -}}
-{{- if and $deprecated.storage.valkey.keyPrefix (eq $oauth.authorizationServer.storage.type "valkey") -}}
-{{- $env = append $env (dict "name" "OAUTH_VALKEY_KEY_PREFIX" "value" $deprecated.storage.valkey.keyPrefix) -}}
-{{- end -}}
 {{- with $deprecated.redirectURL | default $fromEnv.redirectURL -}}
 {{- if ne . (printf "%s/oauth/callback" (trimSuffix "/" ($oauth.authorizationServer.issuer | default ""))) -}}
 {{- $env = append $env (dict "name" "OAUTH_DEX_REDIRECT_URL" "value" .) -}}
@@ -201,7 +217,7 @@ these calls this first.
 {{- if $metrics.enabled -}}
 {{- $metricsPort := list (dict "ports" (list (dict "port" "metrics" "protocol" "TCP"))) -}}
 {{- $ingress = append $ingress (dict "fromEndpoints" (list (dict "matchLabels" (dict "io.kubernetes.pod.namespace" "kube-system" "app.kubernetes.io/instance" "alloy-metrics"))) "toPorts" $metricsPort) -}}
-{{- $ingress = append $ingress (dict "fromEntities" (list "host" "remote-node") "toPorts" $metricsPort) -}}
+{{- $ingress = append $ingress (dict "fromEntities" (list "host") "toPorts" $metricsPort) -}}
 {{- end -}}
 {{- $egress := list (dict "toEntities" (list "cluster")) -}}
 {{- if $oauth.enabled -}}

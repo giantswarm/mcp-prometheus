@@ -204,14 +204,70 @@ tests:
               items:
                 - {key: default, path: valkey-password}
 
-  - it: renders the trusted audiences, which have no oauth key, as their variable
+  - it: lists the OpenID Provider as the trusted issuer of the trusted audiences' ID tokens
     template: templates/deployment.yaml
     set:
       app.oauth.trustedAudiences: [muster, dex-k8s-authenticator]
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
-          content: {name: OAUTH_TRUSTED_AUDIENCES, value: "muster,dex-k8s-authenticator"}
+          content:
+            name: OAUTH_TRUSTED_ISSUERS
+            value: '[{"acceptedTypHeaders":["","JWT"],"allowPrivateIPJWKSHosts":["dex.example.com"],"audiences":["muster","dex-k8s-authenticator"],"issuer":"https://dex.example.com","jwksURI":"https://dex.example.com/keys","openIDProvider":true}]'
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_REQUIRE_RESOURCE_ACCESS_TOKENS, value: "false"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_TRUSTED_AUDIENCES}
+          any: true
+
+  - it: mounts the Dex CA for the trusted audiences' issuer
+    template: templates/deployment.yaml
+    set:
+      app.oauth.trustedAudiences: [muster]
+      app.oauth.dexCASecret.name: dex-ca
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_TRUSTED_ISSUERS
+            value: '[{"acceptedTypHeaders":["","JWT"],"allowPrivateIPJWKSHosts":["dex.example.com"],"audiences":["muster"],"caFile":"/etc/mcp-oauth/trusted-issuer-0-ca.crt","issuer":"https://dex.example.com","jwksURI":"https://dex.example.com/keys","openIDProvider":true}]'
+      - contains:
+          path: spec.template.spec.volumes[0].projected.sources
+          content:
+            secret:
+              name: dex-ca
+              items:
+                - {key: ca.crt, path: trusted-issuer-0-ca.crt}
+
+  - it: leaves the trusted issuers to oauth.resourceServer where it sets them
+    template: templates/deployment.yaml
+    set:
+      app.oauth.trustedAudiences: [muster]
+      oauth.resourceServer.trustedIssuers:
+        - issuer: https://issuer.example.com
+          jwksURI: https://issuer.example.com/jwks
+          audiences: [https://mcp-prometheus.example.com/mcp]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_TRUSTED_ISSUERS
+            value: '[{"audiences":["https://mcp-prometheus.example.com/mcp"],"issuer":"https://issuer.example.com","jwksURI":"https://issuer.example.com/jwks"}]'
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_REQUIRE_RESOURCE_ACCESS_TOKENS, value: "true"}
+
+  - it: keeps the old key prefix of a release on Valkey that sets none
+    template: templates/deployment.yaml
+    set:
+      app.oauth.storage.type: valkey
+      app.oauth.storage.valkey.url: valkey:6379
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_VALKEY_KEY_PREFIX, value: "mcp-prometheus:"}
 
   - it: accepts the no-op allowPrivateIPJWKS and renders nothing for it
     template: templates/deployment.yaml

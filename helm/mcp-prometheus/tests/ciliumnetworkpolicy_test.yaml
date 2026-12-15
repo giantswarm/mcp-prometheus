@@ -56,7 +56,7 @@ tests:
       - contains:
           path: spec.ingress
           content:
-            fromEntities: [host, remote-node]
+            fromEntities: [host]
             toPorts:
               - ports:
                   - {port: metrics, protocol: TCP}
@@ -68,7 +68,7 @@ tests:
       - notContains:
           path: spec.ingress
           content:
-            fromEntities: [host, remote-node]
+            fromEntities: [host]
             toPorts:
               - ports:
                   - {port: metrics, protocol: TCP}

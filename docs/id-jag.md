@@ -30,9 +30,10 @@ Helm values are in brackets.
    an entry for the IdP with its `issuer`. The JWKS URI is read from the issuer's metadata
    unless `jwksURI` is set. A private CA goes in `certificateAuthority` (`caFile` outside
    Helm). The server accepts the IdP's ID-JAGs at its token endpoint and none of its other
-   tokens as bearer tokens; list the issuer in `OAUTH_TRUSTED_ISSUERS`
-   (`oauth.resourceServer.trustedIssuers`) as well only where it must also accept those.
-   Any OpenID Provider that issues ID-JAGs works.
+   tokens as bearer tokens, unless `OAUTH_TRUSTED_ISSUERS`
+   (`oauth.resourceServer.trustedIssuers`) lists it as well. The chart lists Dex there while
+   `app.oauth.trustedAudiences` is set, for the ID tokens muster forwards. Any OpenID
+   Provider that issues ID-JAGs works.
 2. `OAUTH_ACCESS_TOKEN_FORMAT=jwt` (`oauth.authorizationServer.accessTokenFormat`). The
    signing key is derived from `OAUTH_ENCRYPTION_KEY`, so every replica signs alike.
 3. The client authenticates with `private_key_jwt`. Its client ID is the HTTPS URL of its
@@ -56,3 +57,31 @@ The IdP decides which client may get an ID-JAG for this server and with which cl
 Dex, that is the client's `idJAGPolicies` (`allowedAudiences`, `audienceClientIDs`,
 `audienceClaims: [groups]`), keyed by this server's issuer. The trusted issuer list is a
 trust anchor: set it only in the release's own values.
+
+## Target configuration
+
+Once every client of the server gets its access token from an ID-JAG, the server accepts only
+access tokens issued for its resource, and the IdP is trusted only as an IdP Authorization
+Server: no `trustedIssuers` entry, no forwarded ID token
+([MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization),
+[RFC 8707 section 2](https://www.rfc-editor.org/rfc/rfc8707.html#section-2)).
+
+```yaml
+oauth:
+  enabled: true
+  resourceServer:
+    requireResourceAccessTokens: true
+  authorizationServer:
+    issuer: https://mcp-prometheus.example.com
+    accessTokenFormat: jwt
+    idPAuthorizationServers:
+      - issuer: https://dex.example.com
+    openIDProvider:
+      issuer: https://dex.example.com
+      client:
+        id: mcp-prometheus
+        secretKeyRef: {name: mcp-prometheus-oauth-credentials, key: dex-client-secret}
+```
+
+mcp-oauth still requires the OpenID Provider client while its authorization server runs, even
+when no one signs in here; it is only used for a sign-in at this server.
