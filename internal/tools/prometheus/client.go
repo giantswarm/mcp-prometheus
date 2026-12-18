@@ -222,9 +222,11 @@ func (c *Client) ExecuteQueryWithOptions(ctx context.Context, query string, time
 	// Set timeout
 	timeout := 30 * time.Second
 	if options.Timeout != "" {
-		if parsedTimeout, err := time.ParseDuration(options.Timeout); err == nil {
-			timeout = parsedTimeout
+		parsedTimeout, err := parseDurationOption("timeout", options.Timeout)
+		if err != nil {
+			return nil, err
 		}
+		timeout = parsedTimeout
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -233,17 +235,21 @@ func (c *Client) ExecuteQueryWithOptions(ctx context.Context, query string, time
 	// Build API options
 	var apiOptions []v1.Option
 	if options.Limit != "" {
-		if limit, err := strconv.ParseUint(options.Limit, 10, 64); err == nil {
-			apiOptions = append(apiOptions, v1.WithLimit(limit))
+		limit, err := parseLimit(options.Limit)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLimit(limit))
 	}
 	if options.Stats != "" && options.Stats == "all" {
 		apiOptions = append(apiOptions, v1.WithStats(v1.AllStatsValue))
 	}
 	if options.LookbackDelta != "" {
-		if delta, err := time.ParseDuration(options.LookbackDelta); err == nil {
-			apiOptions = append(apiOptions, v1.WithLookbackDelta(delta))
+		delta, err := parseDurationOption("lookback_delta", options.LookbackDelta)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLookbackDelta(delta))
 	}
 	if timeout != 30*time.Second {
 		apiOptions = append(apiOptions, v1.WithTimeout(timeout))
@@ -347,9 +353,11 @@ func (c *Client) ExecuteRangeQueryWithOptions(ctx context.Context, query, start,
 	// Set timeout
 	timeout := 60 * time.Second
 	if options.Timeout != "" {
-		if parsedTimeout, err := time.ParseDuration(options.Timeout); err == nil {
-			timeout = parsedTimeout
+		parsedTimeout, err := parseDurationOption("timeout", options.Timeout)
+		if err != nil {
+			return nil, err
 		}
+		timeout = parsedTimeout
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -364,17 +372,21 @@ func (c *Client) ExecuteRangeQueryWithOptions(ctx context.Context, query, start,
 	// Build API options
 	var apiOptions []v1.Option
 	if options.Limit != "" {
-		if limit, err := strconv.ParseUint(options.Limit, 10, 64); err == nil {
-			apiOptions = append(apiOptions, v1.WithLimit(limit))
+		limit, err := parseLimit(options.Limit)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLimit(limit))
 	}
 	if options.Stats != "" && options.Stats == "all" {
 		apiOptions = append(apiOptions, v1.WithStats(v1.AllStatsValue))
 	}
 	if options.LookbackDelta != "" {
-		if delta, err := time.ParseDuration(options.LookbackDelta); err == nil {
-			apiOptions = append(apiOptions, v1.WithLookbackDelta(delta))
+		delta, err := parseDurationOption("lookback_delta", options.LookbackDelta)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLookbackDelta(delta))
 	}
 	if timeout != 60*time.Second {
 		apiOptions = append(apiOptions, v1.WithTimeout(timeout))
@@ -397,6 +409,25 @@ func (c *Client) ExecuteRangeQueryWithOptions(ctx context.Context, query, start,
 		ResultType: result.Type().String(),
 		Result:     result,
 	}, nil
+}
+
+// parseLimit parses a limit option, which must be a non-negative integer.
+func parseLimit(value string) (uint64, error) {
+	limit, err := strconv.ParseUint(value, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid limit %q: expected a non-negative integer, e.g. 100", value)
+	}
+	return limit, nil
+}
+
+// parseDurationOption parses a duration option such as timeout or
+// lookback_delta, which must be a Go duration string.
+func parseDurationOption(name, value string) (time.Duration, error) {
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s %q: expected a duration such as 30s, 5m or 1h", name, value)
+	}
+	return d, nil
 }
 
 // QueryOptions holds optional parameters for queries
@@ -542,9 +573,11 @@ func (c *Client) ListLabelNames(ctx context.Context, options LabelOptions) (*Lab
 	// Build API options
 	var apiOptions []v1.Option
 	if options.Limit != "" {
-		if limit, err := strconv.ParseUint(options.Limit, 10, 64); err == nil {
-			apiOptions = append(apiOptions, v1.WithLimit(limit))
+		limit, err := parseLimit(options.Limit)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLimit(limit))
 	}
 
 	labelNames, warnings, infos, err := c.client.LabelNames(ctx, options.Matches, startTime, endTime, apiOptions...)
@@ -621,9 +654,11 @@ func (c *Client) ListLabelValues(ctx context.Context, label string, options Labe
 	// Build API options
 	var apiOptions []v1.Option
 	if options.Limit != "" {
-		if limit, err := strconv.ParseUint(options.Limit, 10, 64); err == nil {
-			apiOptions = append(apiOptions, v1.WithLimit(limit))
+		limit, err := parseLimit(options.Limit)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLimit(limit))
 	}
 
 	labelValues, warnings, infos, err := c.client.LabelValues(ctx, label, options.Matches, startTime, endTime, apiOptions...)
@@ -698,9 +733,11 @@ func (c *Client) FindSeries(ctx context.Context, matches []string, options Serie
 	// Build API options
 	var apiOptions []v1.Option
 	if options.Limit != "" {
-		if limit, err := strconv.ParseUint(options.Limit, 10, 64); err == nil {
-			apiOptions = append(apiOptions, v1.WithLimit(limit))
+		limit, err := parseLimit(options.Limit)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLimit(limit))
 	}
 
 	series, warnings, infos, err := c.client.Series(ctx, matches, startTime, endTime, apiOptions...)
@@ -1004,9 +1041,11 @@ func (c *Client) GetTSDBStats(ctx context.Context, options TSDBOptions) (interfa
 	// Build API options
 	var apiOptions []v1.Option
 	if options.Limit != "" {
-		if limit, err := strconv.ParseUint(options.Limit, 10, 64); err == nil {
-			apiOptions = append(apiOptions, v1.WithLimit(limit))
+		limit, err := parseLimit(options.Limit)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLimit(limit))
 	}
 
 	tsdbStats, err := c.client.TSDB(ctx, apiOptions...)
