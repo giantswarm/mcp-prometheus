@@ -87,3 +87,41 @@ func TestQueryOptions_ValidValuesAreAccepted(t *testing.T) {
 		t.Errorf("expected 1 request, got %d", *requests)
 	}
 }
+
+// badLimit is a limit value that is not a number.
+const badLimit = "ten"
+
+// TestListingOptions_InvalidLimitIsRefused covers the limit check in the
+// label, series and TSDB methods, which refuse a bad limit before any request.
+func TestListingOptions_InvalidLimitIsRefused(t *testing.T) {
+	calls := map[string]func(c *Client) error{
+		"label names": func(c *Client) error {
+			_, err := c.ListLabelNames(context.Background(), LabelOptions{Limit: badLimit})
+			return err
+		},
+		"label values": func(c *Client) error {
+			_, err := c.ListLabelValues(context.Background(), "job", LabelOptions{Limit: badLimit})
+			return err
+		},
+		"series": func(c *Client) error {
+			_, err := c.FindSeries(context.Background(), []string{"up"}, SeriesOptions{Limit: badLimit})
+			return err
+		},
+		"tsdb stats": func(c *Client) error {
+			_, err := c.GetTSDBStats(context.Background(), TSDBOptions{Limit: badLimit})
+			return err
+		},
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			client, requests := newOptionsTestClient(t)
+			err := call(client)
+			if err == nil || !strings.Contains(err.Error(), `invalid limit "ten"`) {
+				t.Fatalf("expected an invalid limit error, got %v", err)
+			}
+			if *requests != 0 {
+				t.Errorf("Prometheus received %d requests, want 0", *requests)
+			}
+		})
+	}
+}

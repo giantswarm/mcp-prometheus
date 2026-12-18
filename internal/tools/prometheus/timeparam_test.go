@@ -24,7 +24,7 @@ func TestParseTimeParam(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseTimeParam("start", tt.input)
+			got, err := parseTimeParam("start time", tt.input)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -36,9 +36,9 @@ func TestParseTimeParam(t *testing.T) {
 }
 
 func TestParseTimeParam_Invalid(t *testing.T) {
-	for _, input := range []string{"yesterday", "2024-01-01", "1e3x", "NaN", "Inf"} {
+	for _, input := range []string{"yesterday", "2024-01-01", "1e3x", "NaN", "Inf", "1e30", "-1e30"} {
 		t.Run(input, func(t *testing.T) {
-			_, err := parseTimeParam("end", input)
+			_, err := parseTimeParam("end time", input)
 			if err == nil {
 				t.Fatal("expected an error, got nil")
 			}
@@ -111,5 +111,17 @@ func TestTimeParametersAcceptUnixSeconds(t *testing.T) {
 				t.Errorf("%s: Prometheus received start=%q end=%q", gotPath, gotStart, gotEnd)
 			}
 		})
+	}
+}
+
+// TestParseTimeParam_ErrorNamesTheParameterOnce guards the instant query's
+// "time" parameter against a doubled word in the message.
+func TestParseTimeParam_ErrorNamesTheParameterOnce(t *testing.T) {
+	_, err := parseTimeParam("time", "yesterday")
+	if err == nil {
+		t.Fatal("expected an error, got nil")
+	}
+	if !strings.HasPrefix(err.Error(), `invalid time "yesterday": `) {
+		t.Errorf("error %q does not start with %q", err, `invalid time "yesterday": `)
 	}
 }

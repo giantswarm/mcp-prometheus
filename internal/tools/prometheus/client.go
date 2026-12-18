@@ -272,13 +272,13 @@ func (c *Client) ExecuteRangeQuery(ctx context.Context, query, start, end, step 
 	}
 
 	// Parse start time
-	startTime, err := parseTimeParam("start", start)
+	startTime, err := parseTimeParam("start time", start)
 	if err != nil {
 		return nil, err
 	}
 
 	// Parse end time
-	endTime, err := parseTimeParam("end", end)
+	endTime, err := parseTimeParam("end time", end)
 	if err != nil {
 		return nil, err
 	}
@@ -324,13 +324,13 @@ func (c *Client) ExecuteRangeQueryWithOptions(ctx context.Context, query, start,
 	}
 
 	// Parse start time
-	startTime, err := parseTimeParam("start", start)
+	startTime, err := parseTimeParam("start time", start)
 	if err != nil {
 		return nil, err
 	}
 
 	// Parse end time
-	endTime, err := parseTimeParam("end", end)
+	endTime, err := parseTimeParam("end time", end)
 	if err != nil {
 		return nil, err
 	}
@@ -409,11 +409,13 @@ func parseTimeParam(name, value string) (time.Time, error) {
 	if t, err := time.Parse(time.RFC3339, value); err == nil {
 		return t, nil
 	}
-	if secs, err := strconv.ParseFloat(value, 64); err == nil && !math.IsNaN(secs) && !math.IsInf(secs, 0) {
+	// maxUnixSeconds keeps int64 conversion safe; 1e12 seconds is about the year 33658.
+	const maxUnixSeconds = 1e12
+	if secs, err := strconv.ParseFloat(value, 64); err == nil && !math.IsNaN(secs) && math.Abs(secs) <= maxUnixSeconds {
 		whole, frac := math.Modf(secs)
 		return time.Unix(int64(whole), int64(math.Round(frac*1e9))), nil
 	}
-	return time.Time{}, fmt.Errorf("invalid %s time %q: expected an RFC3339 timestamp such as 2024-01-01T00:00:00Z or Unix seconds such as 1704067200", name, value)
+	return time.Time{}, fmt.Errorf("invalid %s %q: expected an RFC3339 timestamp such as 2024-01-01T00:00:00Z or Unix seconds such as 1704067200", name, value)
 }
 
 // parseLimit parses a limit option, which must be a non-negative integer.
@@ -562,14 +564,14 @@ func (c *Client) ListLabelNames(ctx context.Context, options LabelOptions) (*Lab
 	var err error
 
 	if options.StartTime != "" {
-		startTime, err = parseTimeParam("start", options.StartTime)
+		startTime, err = parseTimeParam("start time", options.StartTime)
 		if err != nil {
 			return nil, err
 		}
 	}
 
 	if options.EndTime != "" {
-		endTime, err = parseTimeParam("end", options.EndTime)
+		endTime, err = parseTimeParam("end time", options.EndTime)
 		if err != nil {
 			return nil, err
 		}
@@ -643,14 +645,14 @@ func (c *Client) ListLabelValues(ctx context.Context, label string, options Labe
 	var err error
 
 	if options.StartTime != "" {
-		startTime, err = parseTimeParam("start", options.StartTime)
+		startTime, err = parseTimeParam("start time", options.StartTime)
 		if err != nil {
 			return nil, err
 		}
 	}
 
 	if options.EndTime != "" {
-		endTime, err = parseTimeParam("end", options.EndTime)
+		endTime, err = parseTimeParam("end time", options.EndTime)
 		if err != nil {
 			return nil, err
 		}
@@ -722,14 +724,14 @@ func (c *Client) FindSeries(ctx context.Context, matches []string, options Serie
 	var err error
 
 	if options.StartTime != "" {
-		startTime, err = parseTimeParam("start", options.StartTime)
+		startTime, err = parseTimeParam("start time", options.StartTime)
 		if err != nil {
 			return nil, err
 		}
 	}
 
 	if options.EndTime != "" {
-		endTime, err = parseTimeParam("end", options.EndTime)
+		endTime, err = parseTimeParam("end time", options.EndTime)
 		if err != nil {
 			return nil, err
 		}
@@ -1076,13 +1078,13 @@ func (c *Client) QueryExemplars(ctx context.Context, query, start, end string) (
 	defer cancel()
 
 	// Parse start time
-	startTime, err := parseTimeParam("start", start)
+	startTime, err := parseTimeParam("start time", start)
 	if err != nil {
 		return nil, err
 	}
 
 	// Parse end time
-	endTime, err := parseTimeParam("end", end)
+	endTime, err := parseTimeParam("end time", end)
 	if err != nil {
 		return nil, err
 	}
