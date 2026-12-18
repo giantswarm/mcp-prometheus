@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -161,14 +162,9 @@ func (c *Client) ExecuteQuery(ctx context.Context, query string, timeParam strin
 	var err error
 
 	if timeParam != "" {
-		// Parse the time parameter — try RFC3339 first, then Unix seconds.
-		queryTime, err = time.Parse(time.RFC3339, timeParam)
+		queryTime, err = parseTimeParam("time", timeParam)
 		if err != nil {
-			ts, parseErr := strconv.ParseInt(timeParam, 10, 64)
-			if parseErr != nil {
-				return nil, fmt.Errorf("invalid time parameter %q: not RFC3339 and not a Unix timestamp", timeParam)
-			}
-			queryTime = time.Unix(ts, 0)
+			return nil, err
 		}
 	} else {
 		queryTime = time.Now()
@@ -206,14 +202,9 @@ func (c *Client) ExecuteQueryWithOptions(ctx context.Context, query string, time
 	var err error
 
 	if timeParam != "" {
-		// Parse the time parameter — try RFC3339 first, then Unix seconds.
-		queryTime, err = time.Parse(time.RFC3339, timeParam)
+		queryTime, err = parseTimeParam("time", timeParam)
 		if err != nil {
-			ts, parseErr := strconv.ParseInt(timeParam, 10, 64)
-			if parseErr != nil {
-				return nil, fmt.Errorf("invalid time parameter %q: not RFC3339 and not a Unix timestamp", timeParam)
-			}
-			queryTime = time.Unix(ts, 0)
+			return nil, err
 		}
 	} else {
 		queryTime = time.Now()
@@ -222,9 +213,11 @@ func (c *Client) ExecuteQueryWithOptions(ctx context.Context, query string, time
 	// Set timeout
 	timeout := 30 * time.Second
 	if options.Timeout != "" {
-		if parsedTimeout, err := time.ParseDuration(options.Timeout); err == nil {
-			timeout = parsedTimeout
+		parsedTimeout, err := parseDurationOption("timeout", options.Timeout)
+		if err != nil {
+			return nil, err
 		}
+		timeout = parsedTimeout
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -233,17 +226,21 @@ func (c *Client) ExecuteQueryWithOptions(ctx context.Context, query string, time
 	// Build API options
 	var apiOptions []v1.Option
 	if options.Limit != "" {
-		if limit, err := strconv.ParseUint(options.Limit, 10, 64); err == nil {
-			apiOptions = append(apiOptions, v1.WithLimit(limit))
+		limit, err := parseLimit(options.Limit)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLimit(limit))
 	}
 	if options.Stats != "" && options.Stats == "all" {
 		apiOptions = append(apiOptions, v1.WithStats(v1.AllStatsValue))
 	}
 	if options.LookbackDelta != "" {
-		if delta, err := time.ParseDuration(options.LookbackDelta); err == nil {
-			apiOptions = append(apiOptions, v1.WithLookbackDelta(delta))
+		delta, err := parseDurationOption("lookback_delta", options.LookbackDelta)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLookbackDelta(delta))
 	}
 	if timeout != 30*time.Second {
 		apiOptions = append(apiOptions, v1.WithTimeout(timeout))
@@ -275,15 +272,15 @@ func (c *Client) ExecuteRangeQuery(ctx context.Context, query, start, end, step 
 	}
 
 	// Parse start time
-	startTime, err := time.Parse(time.RFC3339, start)
+	startTime, err := parseTimeParam("start time", start)
 	if err != nil {
-		return nil, fmt.Errorf("invalid start time: %w", err)
+		return nil, err
 	}
 
 	// Parse end time
-	endTime, err := time.Parse(time.RFC3339, end)
+	endTime, err := parseTimeParam("end time", end)
 	if err != nil {
-		return nil, fmt.Errorf("invalid end time: %w", err)
+		return nil, err
 	}
 
 	// Parse step duration
@@ -327,15 +324,15 @@ func (c *Client) ExecuteRangeQueryWithOptions(ctx context.Context, query, start,
 	}
 
 	// Parse start time
-	startTime, err := time.Parse(time.RFC3339, start)
+	startTime, err := parseTimeParam("start time", start)
 	if err != nil {
-		return nil, fmt.Errorf("invalid start time: %w", err)
+		return nil, err
 	}
 
 	// Parse end time
-	endTime, err := time.Parse(time.RFC3339, end)
+	endTime, err := parseTimeParam("end time", end)
 	if err != nil {
-		return nil, fmt.Errorf("invalid end time: %w", err)
+		return nil, err
 	}
 
 	// Parse step duration
@@ -347,9 +344,11 @@ func (c *Client) ExecuteRangeQueryWithOptions(ctx context.Context, query, start,
 	// Set timeout
 	timeout := 60 * time.Second
 	if options.Timeout != "" {
-		if parsedTimeout, err := time.ParseDuration(options.Timeout); err == nil {
-			timeout = parsedTimeout
+		parsedTimeout, err := parseDurationOption("timeout", options.Timeout)
+		if err != nil {
+			return nil, err
 		}
+		timeout = parsedTimeout
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -364,17 +363,21 @@ func (c *Client) ExecuteRangeQueryWithOptions(ctx context.Context, query, start,
 	// Build API options
 	var apiOptions []v1.Option
 	if options.Limit != "" {
-		if limit, err := strconv.ParseUint(options.Limit, 10, 64); err == nil {
-			apiOptions = append(apiOptions, v1.WithLimit(limit))
+		limit, err := parseLimit(options.Limit)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLimit(limit))
 	}
 	if options.Stats != "" && options.Stats == "all" {
 		apiOptions = append(apiOptions, v1.WithStats(v1.AllStatsValue))
 	}
 	if options.LookbackDelta != "" {
-		if delta, err := time.ParseDuration(options.LookbackDelta); err == nil {
-			apiOptions = append(apiOptions, v1.WithLookbackDelta(delta))
+		delta, err := parseDurationOption("lookback_delta", options.LookbackDelta)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLookbackDelta(delta))
 	}
 	if timeout != 60*time.Second {
 		apiOptions = append(apiOptions, v1.WithTimeout(timeout))
@@ -397,6 +400,41 @@ func (c *Client) ExecuteRangeQueryWithOptions(ctx context.Context, query, start,
 		ResultType: result.Type().String(),
 		Result:     result,
 	}, nil
+}
+
+// parseTimeParam parses a time parameter given as an RFC3339 timestamp or as
+// Unix seconds, integer or fractional, as the Prometheus API accepts. name is
+// the parameter's name, used in the error message.
+func parseTimeParam(name, value string) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, value); err == nil {
+		return t, nil
+	}
+	// maxUnixSeconds keeps int64 conversion safe; 1e12 seconds is about the year 33658.
+	const maxUnixSeconds = 1e12
+	if secs, err := strconv.ParseFloat(value, 64); err == nil && !math.IsNaN(secs) && math.Abs(secs) <= maxUnixSeconds {
+		whole, frac := math.Modf(secs)
+		return time.Unix(int64(whole), int64(math.Round(frac*1e9))), nil
+	}
+	return time.Time{}, fmt.Errorf("invalid %s %q: expected an RFC3339 timestamp such as 2024-01-01T00:00:00Z or Unix seconds such as 1704067200", name, value)
+}
+
+// parseLimit parses a limit option, which must be a non-negative integer.
+func parseLimit(value string) (uint64, error) {
+	limit, err := strconv.ParseUint(value, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid limit %q: expected a non-negative integer, e.g. 100", value)
+	}
+	return limit, nil
+}
+
+// parseDurationOption parses a duration option such as timeout or
+// lookback_delta, which must be a Go duration string.
+func parseDurationOption(name, value string) (time.Duration, error) {
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s %q: expected a duration such as 30s, 5m or 1h", name, value)
+	}
+	return d, nil
 }
 
 // QueryOptions holds optional parameters for queries
@@ -526,25 +564,27 @@ func (c *Client) ListLabelNames(ctx context.Context, options LabelOptions) (*Lab
 	var err error
 
 	if options.StartTime != "" {
-		startTime, err = time.Parse(time.RFC3339, options.StartTime)
+		startTime, err = parseTimeParam("start time", options.StartTime)
 		if err != nil {
-			return nil, fmt.Errorf("invalid start time: %w", err)
+			return nil, err
 		}
 	}
 
 	if options.EndTime != "" {
-		endTime, err = time.Parse(time.RFC3339, options.EndTime)
+		endTime, err = parseTimeParam("end time", options.EndTime)
 		if err != nil {
-			return nil, fmt.Errorf("invalid end time: %w", err)
+			return nil, err
 		}
 	}
 
 	// Build API options
 	var apiOptions []v1.Option
 	if options.Limit != "" {
-		if limit, err := strconv.ParseUint(options.Limit, 10, 64); err == nil {
-			apiOptions = append(apiOptions, v1.WithLimit(limit))
+		limit, err := parseLimit(options.Limit)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLimit(limit))
 	}
 
 	labelNames, warnings, infos, err := c.client.LabelNames(ctx, options.Matches, startTime, endTime, apiOptions...)
@@ -605,25 +645,27 @@ func (c *Client) ListLabelValues(ctx context.Context, label string, options Labe
 	var err error
 
 	if options.StartTime != "" {
-		startTime, err = time.Parse(time.RFC3339, options.StartTime)
+		startTime, err = parseTimeParam("start time", options.StartTime)
 		if err != nil {
-			return nil, fmt.Errorf("invalid start time: %w", err)
+			return nil, err
 		}
 	}
 
 	if options.EndTime != "" {
-		endTime, err = time.Parse(time.RFC3339, options.EndTime)
+		endTime, err = parseTimeParam("end time", options.EndTime)
 		if err != nil {
-			return nil, fmt.Errorf("invalid end time: %w", err)
+			return nil, err
 		}
 	}
 
 	// Build API options
 	var apiOptions []v1.Option
 	if options.Limit != "" {
-		if limit, err := strconv.ParseUint(options.Limit, 10, 64); err == nil {
-			apiOptions = append(apiOptions, v1.WithLimit(limit))
+		limit, err := parseLimit(options.Limit)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLimit(limit))
 	}
 
 	labelValues, warnings, infos, err := c.client.LabelValues(ctx, label, options.Matches, startTime, endTime, apiOptions...)
@@ -682,25 +724,27 @@ func (c *Client) FindSeries(ctx context.Context, matches []string, options Serie
 	var err error
 
 	if options.StartTime != "" {
-		startTime, err = time.Parse(time.RFC3339, options.StartTime)
+		startTime, err = parseTimeParam("start time", options.StartTime)
 		if err != nil {
-			return nil, fmt.Errorf("invalid start time: %w", err)
+			return nil, err
 		}
 	}
 
 	if options.EndTime != "" {
-		endTime, err = time.Parse(time.RFC3339, options.EndTime)
+		endTime, err = parseTimeParam("end time", options.EndTime)
 		if err != nil {
-			return nil, fmt.Errorf("invalid end time: %w", err)
+			return nil, err
 		}
 	}
 
 	// Build API options
 	var apiOptions []v1.Option
 	if options.Limit != "" {
-		if limit, err := strconv.ParseUint(options.Limit, 10, 64); err == nil {
-			apiOptions = append(apiOptions, v1.WithLimit(limit))
+		limit, err := parseLimit(options.Limit)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLimit(limit))
 	}
 
 	series, warnings, infos, err := c.client.Series(ctx, matches, startTime, endTime, apiOptions...)
@@ -1004,9 +1048,11 @@ func (c *Client) GetTSDBStats(ctx context.Context, options TSDBOptions) (interfa
 	// Build API options
 	var apiOptions []v1.Option
 	if options.Limit != "" {
-		if limit, err := strconv.ParseUint(options.Limit, 10, 64); err == nil {
-			apiOptions = append(apiOptions, v1.WithLimit(limit))
+		limit, err := parseLimit(options.Limit)
+		if err != nil {
+			return nil, err
 		}
+		apiOptions = append(apiOptions, v1.WithLimit(limit))
 	}
 
 	tsdbStats, err := c.client.TSDB(ctx, apiOptions...)
@@ -1032,15 +1078,15 @@ func (c *Client) QueryExemplars(ctx context.Context, query, start, end string) (
 	defer cancel()
 
 	// Parse start time
-	startTime, err := time.Parse(time.RFC3339, start)
+	startTime, err := parseTimeParam("start time", start)
 	if err != nil {
-		return nil, fmt.Errorf("invalid start time: %w", err)
+		return nil, err
 	}
 
 	// Parse end time
-	endTime, err := time.Parse(time.RFC3339, end)
+	endTime, err := parseTimeParam("end time", end)
 	if err != nil {
-		return nil, fmt.Errorf("invalid end time: %w", err)
+		return nil, err
 	}
 
 	exemplars, err := c.client.QueryExemplars(ctx, query, startTime, endTime)

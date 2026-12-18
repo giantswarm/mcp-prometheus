@@ -119,7 +119,7 @@ For a single point in time use execute_query.
   "additionalProperties": false,
   "properties": {
     "end": {
-      "description": "End time (RFC3339)",
+      "description": "End time (RFC3339 or Unix timestamp)",
       "type": "string"
     },
     "limit": {
@@ -143,7 +143,7 @@ For a single point in time use execute_query.
       "type": "string"
     },
     "start": {
-      "description": "Start time (RFC3339)",
+      "description": "Start time (RFC3339 or Unix timestamp)",
       "type": "string"
     },
     "stats": {
@@ -186,7 +186,7 @@ Lists at most 50 series, even with a higher limit; narrow with matches. Returns 
   "additionalProperties": false,
   "properties": {
     "end_time": {
-      "description": "End time (RFC3339)",
+      "description": "End time (RFC3339 or Unix timestamp)",
       "type": "string"
     },
     "limit": {
@@ -206,7 +206,7 @@ Lists at most 50 series, even with a higher limit; narrow with matches. Returns 
       "type": "string"
     },
     "start_time": {
-      "description": "Start time (RFC3339)",
+      "description": "Start time (RFC3339 or Unix timestamp)",
       "type": "string"
     }
   },
@@ -617,7 +617,7 @@ For one label's values use list_label_values.
   "additionalProperties": false,
   "properties": {
     "end_time": {
-      "description": "End time (RFC3339)",
+      "description": "End time (RFC3339 or Unix timestamp)",
       "type": "string"
     },
     "limit": {
@@ -637,7 +637,7 @@ For one label's values use list_label_values.
       "type": "string"
     },
     "start_time": {
-      "description": "Start time (RFC3339)",
+      "description": "Start time (RFC3339 or Unix timestamp)",
       "type": "string"
     }
   },
@@ -659,7 +659,7 @@ Lists at most 100 values, even with a higher limit; narrow with matches. For the
   "additionalProperties": false,
   "properties": {
     "end_time": {
-      "description": "End time (RFC3339)",
+      "description": "End time (RFC3339 or Unix timestamp)",
       "type": "string"
     },
     "label": {
@@ -683,7 +683,7 @@ Lists at most 100 values, even with a higher limit; narrow with matches. For the
       "type": "string"
     },
     "start_time": {
-      "description": "Start time (RFC3339)",
+      "description": "Start time (RFC3339 or Unix timestamp)",
       "type": "string"
     }
   },
@@ -707,7 +707,7 @@ For the metric values use execute_range_query.
   "additionalProperties": false,
   "properties": {
     "end": {
-      "description": "End time (RFC3339)",
+      "description": "End time (RFC3339 or Unix timestamp)",
       "type": "string"
     },
     "org_id": {
@@ -723,7 +723,7 @@ For the metric values use execute_range_query.
       "type": "string"
     },
     "start": {
-      "description": "Start time (RFC3339)",
+      "description": "Start time (RFC3339 or Unix timestamp)",
       "type": "string"
     }
   },
