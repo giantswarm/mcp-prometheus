@@ -161,10 +161,10 @@ func withQueryEnhancementParams(options ...mcp.ToolOption) []mcp.ToolOption {
 func withTimeFilteringParams(options ...mcp.ToolOption) []mcp.ToolOption {
 	timeParams := []mcp.ToolOption{
 		mcp.WithString("start_time",
-			mcp.Description("Start time (RFC3339)"),
+			mcp.Description("Start time (RFC3339 or Unix timestamp)"),
 		),
 		mcp.WithString("end_time",
-			mcp.Description("End time (RFC3339)"),
+			mcp.Description("End time (RFC3339 or Unix timestamp)"),
 		),
 	}
 	return append(timeParams, options...)
@@ -361,8 +361,8 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 		"For a single point in time use execute_query."),
 		TruncationAdvice, handleExecuteRangeQuery, withQueryEnhancementParams(
 			mcp.WithString("query", mcp.Required(), mcp.Description("PromQL query string")),
-			mcp.WithString("start", mcp.Required(), mcp.Description("Start time (RFC3339)")),
-			mcp.WithString("end", mcp.Required(), mcp.Description("End time (RFC3339)")),
+			mcp.WithString("start", mcp.Required(), mcp.Description("Start time (RFC3339 or Unix timestamp)")),
+			mcp.WithString("end", mcp.Required(), mcp.Description("End time (RFC3339 or Unix timestamp)")),
 			mcp.WithString("step", mcp.Required(), mcp.Description("Query resolution step width (e.g., '15s', '1m', '1h')")),
 		)...)
 
@@ -468,8 +468,8 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 		"For the metric values use execute_range_query."),
 		discoveryAdvice, handleQueryExemplars,
 		mcp.WithString("query", mcp.Required(), mcp.Description("PromQL selector")),
-		mcp.WithString("start", mcp.Required(), mcp.Description("Start time (RFC3339)")),
-		mcp.WithString("end", mcp.Required(), mcp.Description("End time (RFC3339)")),
+		mcp.WithString("start", mcp.Required(), mcp.Description("Start time (RFC3339 or Unix timestamp)")),
+		mcp.WithString("end", mcp.Required(), mcp.Description("End time (RFC3339 or Unix timestamp)")),
 	)
 
 	registerPrometheusTools(s, client, sc, middleware, "get_targets_metadata", tooldescmcpgo.Describe("Get metric metadata per scrape target, Prometheus only: type, help text and unit as each target exposes them.",

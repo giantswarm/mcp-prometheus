@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -161,14 +162,9 @@ func (c *Client) ExecuteQuery(ctx context.Context, query string, timeParam strin
 	var err error
 
 	if timeParam != "" {
-		// Parse the time parameter — try RFC3339 first, then Unix seconds.
-		queryTime, err = time.Parse(time.RFC3339, timeParam)
+		queryTime, err = parseTimeParam("time", timeParam)
 		if err != nil {
-			ts, parseErr := strconv.ParseInt(timeParam, 10, 64)
-			if parseErr != nil {
-				return nil, fmt.Errorf("invalid time parameter %q: not RFC3339 and not a Unix timestamp", timeParam)
-			}
-			queryTime = time.Unix(ts, 0)
+			return nil, err
 		}
 	} else {
 		queryTime = time.Now()
@@ -206,14 +202,9 @@ func (c *Client) ExecuteQueryWithOptions(ctx context.Context, query string, time
 	var err error
 
 	if timeParam != "" {
-		// Parse the time parameter — try RFC3339 first, then Unix seconds.
-		queryTime, err = time.Parse(time.RFC3339, timeParam)
+		queryTime, err = parseTimeParam("time", timeParam)
 		if err != nil {
-			ts, parseErr := strconv.ParseInt(timeParam, 10, 64)
-			if parseErr != nil {
-				return nil, fmt.Errorf("invalid time parameter %q: not RFC3339 and not a Unix timestamp", timeParam)
-			}
-			queryTime = time.Unix(ts, 0)
+			return nil, err
 		}
 	} else {
 		queryTime = time.Now()
@@ -281,15 +272,15 @@ func (c *Client) ExecuteRangeQuery(ctx context.Context, query, start, end, step 
 	}
 
 	// Parse start time
-	startTime, err := time.Parse(time.RFC3339, start)
+	startTime, err := parseTimeParam("start", start)
 	if err != nil {
-		return nil, fmt.Errorf("invalid start time: %w", err)
+		return nil, err
 	}
 
 	// Parse end time
-	endTime, err := time.Parse(time.RFC3339, end)
+	endTime, err := parseTimeParam("end", end)
 	if err != nil {
-		return nil, fmt.Errorf("invalid end time: %w", err)
+		return nil, err
 	}
 
 	// Parse step duration
@@ -333,15 +324,15 @@ func (c *Client) ExecuteRangeQueryWithOptions(ctx context.Context, query, start,
 	}
 
 	// Parse start time
-	startTime, err := time.Parse(time.RFC3339, start)
+	startTime, err := parseTimeParam("start", start)
 	if err != nil {
-		return nil, fmt.Errorf("invalid start time: %w", err)
+		return nil, err
 	}
 
 	// Parse end time
-	endTime, err := time.Parse(time.RFC3339, end)
+	endTime, err := parseTimeParam("end", end)
 	if err != nil {
-		return nil, fmt.Errorf("invalid end time: %w", err)
+		return nil, err
 	}
 
 	// Parse step duration
@@ -409,6 +400,20 @@ func (c *Client) ExecuteRangeQueryWithOptions(ctx context.Context, query, start,
 		ResultType: result.Type().String(),
 		Result:     result,
 	}, nil
+}
+
+// parseTimeParam parses a time parameter given as an RFC3339 timestamp or as
+// Unix seconds, integer or fractional, as the Prometheus API accepts. name is
+// the parameter's name, used in the error message.
+func parseTimeParam(name, value string) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, value); err == nil {
+		return t, nil
+	}
+	if secs, err := strconv.ParseFloat(value, 64); err == nil && !math.IsNaN(secs) && !math.IsInf(secs, 0) {
+		whole, frac := math.Modf(secs)
+		return time.Unix(int64(whole), int64(math.Round(frac*1e9))), nil
+	}
+	return time.Time{}, fmt.Errorf("invalid %s time %q: expected an RFC3339 timestamp such as 2024-01-01T00:00:00Z or Unix seconds such as 1704067200", name, value)
 }
 
 // parseLimit parses a limit option, which must be a non-negative integer.
@@ -557,16 +562,16 @@ func (c *Client) ListLabelNames(ctx context.Context, options LabelOptions) (*Lab
 	var err error
 
 	if options.StartTime != "" {
-		startTime, err = time.Parse(time.RFC3339, options.StartTime)
+		startTime, err = parseTimeParam("start", options.StartTime)
 		if err != nil {
-			return nil, fmt.Errorf("invalid start time: %w", err)
+			return nil, err
 		}
 	}
 
 	if options.EndTime != "" {
-		endTime, err = time.Parse(time.RFC3339, options.EndTime)
+		endTime, err = parseTimeParam("end", options.EndTime)
 		if err != nil {
-			return nil, fmt.Errorf("invalid end time: %w", err)
+			return nil, err
 		}
 	}
 
@@ -638,16 +643,16 @@ func (c *Client) ListLabelValues(ctx context.Context, label string, options Labe
 	var err error
 
 	if options.StartTime != "" {
-		startTime, err = time.Parse(time.RFC3339, options.StartTime)
+		startTime, err = parseTimeParam("start", options.StartTime)
 		if err != nil {
-			return nil, fmt.Errorf("invalid start time: %w", err)
+			return nil, err
 		}
 	}
 
 	if options.EndTime != "" {
-		endTime, err = time.Parse(time.RFC3339, options.EndTime)
+		endTime, err = parseTimeParam("end", options.EndTime)
 		if err != nil {
-			return nil, fmt.Errorf("invalid end time: %w", err)
+			return nil, err
 		}
 	}
 
@@ -717,16 +722,16 @@ func (c *Client) FindSeries(ctx context.Context, matches []string, options Serie
 	var err error
 
 	if options.StartTime != "" {
-		startTime, err = time.Parse(time.RFC3339, options.StartTime)
+		startTime, err = parseTimeParam("start", options.StartTime)
 		if err != nil {
-			return nil, fmt.Errorf("invalid start time: %w", err)
+			return nil, err
 		}
 	}
 
 	if options.EndTime != "" {
-		endTime, err = time.Parse(time.RFC3339, options.EndTime)
+		endTime, err = parseTimeParam("end", options.EndTime)
 		if err != nil {
-			return nil, fmt.Errorf("invalid end time: %w", err)
+			return nil, err
 		}
 	}
 
@@ -1071,15 +1076,15 @@ func (c *Client) QueryExemplars(ctx context.Context, query, start, end string) (
 	defer cancel()
 
 	// Parse start time
-	startTime, err := time.Parse(time.RFC3339, start)
+	startTime, err := parseTimeParam("start", start)
 	if err != nil {
-		return nil, fmt.Errorf("invalid start time: %w", err)
+		return nil, err
 	}
 
 	// Parse end time
-	endTime, err := time.Parse(time.RFC3339, end)
+	endTime, err := parseTimeParam("end", end)
 	if err != nil {
-		return nil, fmt.Errorf("invalid end time: %w", err)
+		return nil, err
 	}
 
 	exemplars, err := c.client.QueryExemplars(ctx, query, startTime, endTime)
