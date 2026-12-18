@@ -178,7 +178,7 @@ For a single point in time use execute_query.
 ```text
 Find time series by label matcher: the label sets of the matching series.
 
-Lists at most 50 series, even with a higher limit; narrow with matches. Returns labels, not samples: for values use execute_query.
+Lists 50 series unless limit says otherwise, and never more than the response cap; narrow with matches. Returns labels, not samples: for values use execute_query.
 ```
 
 ```json
@@ -651,7 +651,7 @@ For one label's values use list_label_values.
 ```text
 List the values of one label; the label __name__ lists the metric names.
 
-Lists at most 100 values, even with a higher limit; narrow with matches. For the full label sets of matching series use find_series.
+Lists 100 values unless limit says otherwise, and never more than the response cap; narrow with matches. For the full label sets of matching series use find_series.
 ```
 
 ```json
