@@ -1,260 +1,28 @@
-{{- $hasDexCA := and .Values.app.oauth.enabled .Values.app.oauth.dexCASecret.name -}}
-{{- $trustedIssuerCASources := list -}}
-{{- if .Values.app.oauth.enabled }}{{ $trustedIssuerCASources = include "mcp-prometheus.trustedIssuerCASources" . | fromJsonArray }}{{ end -}}
-{{- $oauthProvider := include "mcp-prometheus.oauthProvider" . -}}
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: {{ include "mcp-prometheus.fullname" . }}
-  labels:
-    {{- include "mcp-prometheus.labels" . | nindent 4 }}
-spec:
-  {{- if not .Values.autoscaling.enabled }}
-  replicas: {{ .Values.replicaCount }}
-  {{- end }}
-  selector:
-    matchLabels:
-      {{- include "mcp-prometheus.selectorLabels" . | nindent 6 }}
-  template:
-    metadata:
-      {{- with include "mcp-prometheus.podAnnotations" . }}
-      annotations:
-        {{- . | nindent 8 }}
-      {{- end }}
-      labels:
-        {{- include "mcp-prometheus.labels" . | nindent 8 }}
-        {{- with .Values.podLabels }}
-        {{- toYaml . | nindent 8 }}
-        {{- end }}
-    spec:
-      {{- with .Values.imagePullSecrets }}
-      imagePullSecrets:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      serviceAccountName: {{ include "mcp-prometheus.serviceAccountName" . }}
-      securityContext:
-        {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      containers:
-        - name: {{ .Chart.Name }}
-          securityContext:
-            {{- toYaml .Values.securityContext | nindent 12 }}
-          image: {{ include "mcp-prometheus.image" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command:
-            - /mcp-prometheus
-          args:
-            - serve
-            - --transport={{ .Values.app.server.transport }}
-            - --http-addr={{ .Values.app.server.httpAddr }}
-            - --sse-endpoint={{ .Values.app.server.sseEndpoint }}
-            - --message-endpoint={{ .Values.app.server.messageEndpoint }}
-            - --http-endpoint={{ .Values.app.server.httpEndpoint }}
-            {{- if .Values.app.server.debug }}
-            - --debug
-            {{- end }}
-            - --metrics-addr={{ if .Values.monitoring.enabled }}{{ .Values.app.server.metricsAddr }}{{ end }}
-            {{- if .Values.app.oauth.enabled }}
-            - --enable-oauth
-            - --tenancy-mode={{ include "mcp-prometheus.tenancyMode" . }}
-            {{- if .Values.app.tenancy.static.tenants }}
-            - --static-tenants={{ .Values.app.tenancy.static.tenants }}
-            {{- end }}
-            {{- end }}
-          ports:
-            - name: http
-              containerPort: 8080
-              protocol: TCP
-            {{- if .Values.monitoring.enabled }}
-            - name: metrics
-              containerPort: {{ regexFind "[0-9]+$" .Values.app.server.metricsAddr | int }}
-              protocol: TCP
-            {{- end }}
-          {{- if .Values.monitoring.enabled }}
-          livenessProbe:
-            httpGet:
-              path: /healthz
-              port: metrics
-            initialDelaySeconds: {{ .Values.livenessProbe.initialDelaySeconds | default 10 }}
-            periodSeconds: {{ .Values.livenessProbe.periodSeconds | default 30 }}
-            timeoutSeconds: {{ .Values.livenessProbe.timeoutSeconds | default 5 }}
-            failureThreshold: {{ .Values.livenessProbe.failureThreshold | default 3 }}
-          readinessProbe:
-            httpGet:
-              path: /readyz
-              port: metrics
-            initialDelaySeconds: {{ .Values.readinessProbe.initialDelaySeconds | default 5 }}
-            periodSeconds: {{ .Values.readinessProbe.periodSeconds | default 10 }}
-            timeoutSeconds: {{ .Values.readinessProbe.timeoutSeconds | default 5 }}
-            failureThreshold: {{ .Values.readinessProbe.failureThreshold | default 3 }}
-          {{- else }}
-          {{- if and .Values.livenessProbe (not (empty .Values.livenessProbe)) }}
-          {{- if ne .Values.app.server.transport "stdio" }}
-          livenessProbe:
-            {{- if eq .Values.app.server.transport "streamable-http" }}
-            httpGet:
-              path: {{ .Values.app.server.httpEndpoint }}
-              port: http
-              httpHeaders:
-                - name: Content-Type
-                  value: application/json
-            {{- else if eq .Values.app.server.transport "sse" }}
-            httpGet:
-              path: {{ .Values.app.server.sseEndpoint }}
-              port: http
-            {{- end }}
-            initialDelaySeconds: {{ .Values.livenessProbe.initialDelaySeconds | default 10 }}
-            periodSeconds: {{ .Values.livenessProbe.periodSeconds | default 30 }}
-            timeoutSeconds: {{ .Values.livenessProbe.timeoutSeconds | default 5 }}
-            failureThreshold: {{ .Values.livenessProbe.failureThreshold | default 3 }}
-          {{- end }}
-          {{- end }}
-          {{- if and .Values.readinessProbe (not (empty .Values.readinessProbe)) }}
-          {{- if ne .Values.app.server.transport "stdio" }}
-          readinessProbe:
-            {{- if eq .Values.app.server.transport "streamable-http" }}
-            httpGet:
-              path: {{ .Values.app.server.httpEndpoint }}
-              port: http
-              httpHeaders:
-                - name: Content-Type
-                  value: application/json
-            {{- else if eq .Values.app.server.transport "sse" }}
-            httpGet:
-              path: {{ .Values.app.server.sseEndpoint }}
-              port: http
-            {{- end }}
-            initialDelaySeconds: {{ .Values.readinessProbe.initialDelaySeconds | default 5 }}
-            periodSeconds: {{ .Values.readinessProbe.periodSeconds | default 10 }}
-            timeoutSeconds: {{ .Values.readinessProbe.timeoutSeconds | default 5 }}
-            failureThreshold: {{ .Values.readinessProbe.failureThreshold | default 3 }}
-          {{- end }}
-          {{- end }}
-          {{- end }}
-          resources:
-            {{- toYaml .Values.resources | nindent 12 }}
-          {{- if or .Values.volumeMounts $hasDexCA $trustedIssuerCASources }}
-          volumeMounts:
-            {{- if $hasDexCA }}
-            - name: dex-ca
-              mountPath: /etc/ssl/certs/dex-ca
-              readOnly: true
-            {{- end }}
-            {{- if $trustedIssuerCASources }}
-            - name: trusted-issuer-ca
-              mountPath: {{ include "mcp-prometheus.trustedIssuerCADir" . }}
-              readOnly: true
-            {{- end }}
-            {{- with .Values.volumeMounts }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
-          {{- end }}
-          {{- $hasStaticGroupMap := and .Values.app.oauth.enabled (not (empty .Values.app.tenancy.static.groups)) }}
-          {{- if or .Values.app.env .Values.app.oauth.enabled $hasStaticGroupMap }}
-          env:
-            {{- if .Values.app.oauth.enabled }}
-            - name: OAUTH_PROVIDER
-              value: {{ $oauthProvider | quote }}
-            {{- if .Values.app.oauth.redirectURL }}
-            - name: {{ ternary "OAUTH_GOOGLE_REDIRECT_URL" "OAUTH_DEX_REDIRECT_URL" (eq $oauthProvider "google") }}
-              value: {{ .Values.app.oauth.redirectURL | quote }}
-            {{- end }}
-            {{- if .Values.app.oauth.google.clientID }}
-            - name: OAUTH_GOOGLE_CLIENT_ID
-              value: {{ .Values.app.oauth.google.clientID | quote }}
-            {{- end }}
-            - name: OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION
-              value: {{ .Values.app.oauth.allowPublicRegistration | quote }}
-            - name: MCP_OAUTH_ALLOW_PRIVATE_IP_JWKS
-              value: {{ or .Values.app.oauth.allowPrivateIPJWKS .Values.app.oauth.allowPrivateURLs | quote }}
-            {{- with .Values.app.oauth.allowPrivateIPJWKSHosts }}
-            - name: OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
-              value: {{ join "," . | quote }}
-            {{- end }}
-            {{- if .Values.app.oauth.trustedAudiences }}
-            - name: OAUTH_TRUSTED_AUDIENCES
-              value: {{ .Values.app.oauth.trustedAudiences | join "," | quote }}
-            {{- end }}
-            {{- if ne .Values.app.oauth.accessTokenFormat "opaque" }}
-            - name: OAUTH_ACCESS_TOKEN_FORMAT
-              value: {{ .Values.app.oauth.accessTokenFormat | quote }}
-            {{- end }}
-            {{- with include "mcp-prometheus.oauthTrustedIssuers" . | fromJsonArray }}
-            - name: OAUTH_TRUSTED_ISSUERS
-              value: {{ toJson . | quote }}
-            {{- end }}
-            {{- with .Values.app.oauth.clientIDMetadataDocuments.preRegistered }}
-            - name: OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS
-              value: {{ toJson . | quote }}
-            {{- end }}
-            {{- if .Values.app.oauth.dexCASecret.name }}
-            - name: OAUTH_DEX_CA_FILE
-              value: "/etc/ssl/certs/dex-ca/{{ .Values.app.oauth.dexCASecret.key | default "ca.crt" }}"
-            {{- end }}
-            {{- with .Values.app.oauth.storage }}
-            {{- if eq .type "valkey" }}
-            - name: OAUTH_STORAGE_BACKEND
-              value: "valkey"
-            - name: OAUTH_VALKEY_ADDR
-              value: {{ required "app.oauth.storage.valkey.url is required when app.oauth.storage.type is valkey" .valkey.url | quote }}
-            - name: OAUTH_VALKEY_TLS
-              value: {{ .valkey.tlsEnabled | quote }}
-            {{- with .valkey.keyPrefix }}
-            - name: OAUTH_VALKEY_KEY_PREFIX
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .valkey.existingSecret }}
-            - name: OAUTH_VALKEY_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ . | quote }}
-                  key: {{ $.Values.app.oauth.storage.valkey.secretKeyPassword | default "valkey-password" | quote }}
-            {{- end }}
-            {{- end }}
-            {{- end }}
-            {{- end }}
-            {{- if $hasStaticGroupMap }}
-            - name: TENANCY_STATIC_GROUP_MAP
-              value: {{ .Values.app.tenancy.static.groups | toJson | quote }}
-            {{- end }}
-            {{- if .Values.app.env }}
-            {{- toYaml .Values.app.env | nindent 12 }}
-            {{- end }}
-          {{- end }}
-          {{- if .Values.app.oauth.enabled }}
-          envFrom:
-            - secretRef:
-                name: {{ .Values.app.oauth.existingSecret | default (printf "%s-oauth" (include "mcp-prometheus.fullname" .)) }}
-          {{- end }}
-      {{- if or .Values.volumes $hasDexCA $trustedIssuerCASources }}
-      volumes:
-        {{- with $trustedIssuerCASources }}
-        - name: trusted-issuer-ca
-          projected:
-            defaultMode: 0444
-            sources:
-              {{- toYaml . | nindent 14 }}
-        {{- end }}
-        {{- if $hasDexCA }}
-        - name: dex-ca
-          secret:
-            secretName: {{ .Values.app.oauth.dexCASecret.name }}
-            items:
-              - key: {{ .Values.app.oauth.dexCASecret.key | default "ca.crt" }}
-                path: {{ .Values.app.oauth.dexCASecret.key | default "ca.crt" }}
-        {{- end }}
-        {{- with .Values.volumes }}
-        {{- toYaml . | nindent 8 }}
-        {{- end }}
-      {{- end }}
-      {{- with .Values.nodeSelector }}
-      nodeSelector:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.affinity }}
-      affinity:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.tolerations }}
-      tolerations:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+{{- /*
+The Deployment is helm-mcp-lib's. The chart adds mcp-prometheus's arguments
+and the server's own env (mcp-prometheus.resolveValues).
+*/ -}}
+{{- include "mcp-prometheus.resolveValues" . -}}
+{{- $server := .Values.app.server -}}
+{{- $tenancy := include "mcp-prometheus.tenancy" . | fromJson -}}
+{{- $args := list
+  "serve"
+  (printf "--transport=%s" $server.transport)
+  (printf "--http-addr=:%d" (int (include "helm-mcp-lib.service.values" . | fromJson).port))
+  (printf "--http-endpoint=%s" (include "helm-mcp-lib.mcp.values" . | fromJson).path)
+-}}
+{{- if eq $server.transport "sse" -}}
+{{- $args = concat $args (list (printf "--sse-endpoint=%s" $server.sseEndpoint) (printf "--message-endpoint=%s" $server.messageEndpoint)) -}}
+{{- end -}}
+{{- if .Values.logging.verbose }}{{ $args = append $args "--debug" }}{{ end -}}
+{{- if .Values.oauth.enabled -}}
+{{- $args = concat $args (list "--enable-oauth" (printf "--tenancy-mode=%s" $tenancy.mode)) -}}
+{{- with $tenancy.tenants }}{{ $args = append $args (printf "--static-tenants=%s" (join "," .)) }}{{ end -}}
+{{- end -}}
+{{- $podAnnotations := dict -}}
+{{- if eq (include "mcp-prometheus.rendersOAuthSecret" .) "true" -}}
+{{- $_ := set $podAnnotations "checksum/oauth-secret" (include "mcp-prometheus.oauthSecretData" . | sha256sum) -}}
+{{- else if and .Values.app.oauth.enabled .Values.app.oauth.existingSecretChecksum -}}
+{{- $_ := set $podAnnotations "checksum/oauth-secret" .Values.app.oauth.existingSecretChecksum -}}
+{{- end -}}
+{{ include "helm-mcp-lib.deployment" (dict "ctx" . "args" $args "env" .Values.__mcpPrometheus.env "podAnnotations" $podAnnotations) }}

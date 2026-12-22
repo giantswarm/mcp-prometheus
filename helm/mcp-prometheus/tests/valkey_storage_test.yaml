@@ -1,10 +1,5 @@
-# Valkey token storage tests for the mcp-prometheus Helm chart
-#
-# app.oauth.storage selects the server's token store through
-# OAUTH_STORAGE_BACKEND and the OAUTH_VALKEY_* environment. The Valkey password
-# comes from the OAuth Secret (OAUTH_VALKEY_PASSWORD, via envFrom) or, when
-# app.oauth.storage.valkey.existingSecret is set, from that Secret, typically
-# the one the Valkey deployment reads its ACL users from.
+# Token storage: OAUTH_STORAGE_BACKEND and the OAUTH_VALKEY_* environment, the
+# password mounted as a file. Valkey runs with TLS by default.
 #
 # Run with: helm unittest ./helm/mcp-prometheus
 
@@ -15,73 +10,52 @@ release:
   name: mcp-prometheus
   namespace: mcp-prometheus
 set:
-  app.oauth.enabled: true
-  app.oauth.existingSecret: mcp-prometheus-oauth-credentials
+  oauth.enabled: true
+  oauth.authorizationServer.issuer: https://mcp-prometheus.example.com
+  oauth.authorizationServer.openIDProvider.issuer: https://dex.example.com
+  oauth.authorizationServer.openIDProvider.client.id: mcp-prometheus
+  oauth.authorizationServer.openIDProvider.client.secretKeyRef.name: mcp-prometheus-oauth-credentials
 tests:
   - it: keeps the in-memory store by default
     asserts:
-      - notContains:
+      - contains:
           path: spec.template.spec.containers[0].env
-          content:
-            name: OAUTH_STORAGE_BACKEND
-          any: true
+          content: {name: OAUTH_STORAGE_BACKEND, value: memory}
 
-  - it: selects the Valkey store
+  - it: selects the Valkey store with TLS
     set:
-      app.oauth.storage.type: valkey
-      app.oauth.storage.valkey.url: mcp-prometheus-valkey.mcp-prometheus.svc:6379
-      app.oauth.storage.valkey.keyPrefix: "mcp:"
+      oauth.storage.type: valkey
+      oauth.storage.valkey.address: mcp-prometheus-valkey.mcp-prometheus.svc:6379
+      oauth.storage.valkey.password.secretKeyRef.name: mcp-prometheus-valkey-auth
+      oauth.storage.valkey.password.secretKeyRef.key: default
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
-          content:
-            name: OAUTH_STORAGE_BACKEND
-            value: valkey
+          content: {name: OAUTH_STORAGE_BACKEND, value: valkey}
       - contains:
           path: spec.template.spec.containers[0].env
-          content:
-            name: OAUTH_VALKEY_ADDR
-            value: mcp-prometheus-valkey.mcp-prometheus.svc:6379
+          content: {name: OAUTH_VALKEY_ADDR, value: mcp-prometheus-valkey.mcp-prometheus.svc:6379}
       - contains:
           path: spec.template.spec.containers[0].env
-          content:
-            name: OAUTH_VALKEY_TLS
-            value: "false"
+          content: {name: OAUTH_VALKEY_TLS, value: "true"}
       - contains:
           path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_VALKEY_PASSWORD_FILE, value: /etc/mcp-oauth/valkey-password}
+      - contains:
+          path: spec.template.spec.volumes[0].projected.sources
           content:
-            name: OAUTH_VALKEY_KEY_PREFIX
-            value: "mcp:"
+            secret:
+              name: mcp-prometheus-valkey-auth
+              items:
+                - {key: default, path: valkey-password}
       - notContains:
           path: spec.template.spec.containers[0].env
-          content:
-            name: OAUTH_VALKEY_PASSWORD
+          content: {name: OAUTH_VALKEY_KEY_PREFIX}
           any: true
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: VALKEY_PASSWORD
-          any: true
-
-  - it: reads the password from the Valkey auth Secret
-    set:
-      app.oauth.storage.type: valkey
-      app.oauth.storage.valkey.url: mcp-prometheus-valkey.mcp-prometheus.svc:6379
-      app.oauth.storage.valkey.existingSecret: mcp-prometheus-valkey-auth
-      app.oauth.storage.valkey.secretKeyPassword: default
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: OAUTH_VALKEY_PASSWORD
-            valueFrom:
-              secretKeyRef:
-                name: mcp-prometheus-valkey-auth
-                key: default
 
   - it: requires the Valkey address
     set:
-      app.oauth.storage.type: valkey
+      oauth.storage.type: valkey
     asserts:
       - failedTemplate:
-          errorMessage: app.oauth.storage.valkey.url is required when app.oauth.storage.type is valkey
+          errorMessage: oauth.storage.valkey.address is required with storage type valkey
