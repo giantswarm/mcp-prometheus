@@ -1,0 +1,4 @@
+server:
+  # The streamable-HTTP endpoint is stateless (WithStateLess), so a
+  # 2025-11-25 initialize hands out no Mcp-Session-Id; the runner warns.
+  - server-sse-multiple-streams:server-sse-multiple-streams-session

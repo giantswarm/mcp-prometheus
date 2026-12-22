@@ -26,7 +26,7 @@ import (
 
 const (
 	authorizationServerIssuer = "https://mcp.example.com"
-	resourceIdentifier        = authorizationServerIssuer + "/mcp"
+	resourceIdentifier        = authorizationServerIssuer + mcpPath
 	idJAGClientID             = "https://muster.example.com/oauth/id-jag-client.json"
 	idJAGClientKeyID          = "muster-key"
 )
@@ -72,19 +72,18 @@ func newIDJAGChain(t *testing.T) *idJAGChain {
 
 	settings, err := oauth.SettingsFromEnv(slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
-	h, cleanup, err := oauth.NewHandler(t.Context(), settings, oauthProtectedPaths("streamable-http", "/mcp"), slog.New(slog.DiscardHandler))
+	h, cleanup, err := oauth.NewHandler(t.Context(), settings, oauthProtectedPaths(transportStreamableHTTP, mcpPath), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
 
 	chain := &idJAGChain{idp: idp, clientKey: clientKey, mux: http.NewServeMux()}
-	registerOAuthRoutes(chain.mux, h, "/mcp", map[string]http.Handler{
-		"/mcp": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if info, ok := handler.UserInfoFromContext(r.Context()); ok {
-				chain.caller = info.Email
-			}
-			w.WriteHeader(http.StatusNoContent)
-		}),
-	})
+	chain.mux.Handle(mcpPath, h.ValidateToken(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if info, ok := handler.UserInfoFromContext(r.Context()); ok {
+			chain.caller = info.Email
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	h.RegisterOAuthRoutes(chain.mux, handler.OAuthRoutesOptions{MCPPath: mcpPath, IncludeMetadata: true})
 	return chain
 }
 
@@ -125,7 +124,7 @@ func (c *idJAGChain) requestAccessToken(t *testing.T, assertion string) (int, ma
 
 func (c *idJAGChain) callMCP(t *testing.T, bearer string) int {
 	t.Helper()
-	request := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	request := httptest.NewRequest(http.MethodPost, mcpPath, nil)
 	request.Header.Set("Authorization", "Bearer "+bearer)
 	recorder := httptest.NewRecorder()
 	c.mux.ServeHTTP(recorder, request)
@@ -171,7 +170,7 @@ func TestIDJAGAccessTokenRequestRefusals(t *testing.T) {
 	grant := chain.idJAG(t, resourceIdentifier)
 	require.Equal(t, http.StatusUnauthorized, chain.callMCP(t, grant), "an ID-JAG is a grant, not an access token")
 
-	request := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	request := httptest.NewRequest(http.MethodPost, mcpPath, nil)
 	recorder := httptest.NewRecorder()
 	chain.mux.ServeHTTP(recorder, request)
 	require.Equal(t, http.StatusUnauthorized, recorder.Code)

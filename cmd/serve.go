@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -14,12 +12,14 @@ import (
 	"time"
 
 	"github.com/giantswarm/mcp-oauth/handler"
-	brandmcpgo "github.com/giantswarm/mcp-toolkit/brand/mcpgo"
+	"github.com/giantswarm/mcp-toolkit/httpx"
+	"github.com/giantswarm/mcp-toolkit/telemetry/logging"
+	"github.com/giantswarm/mcp-toolkit/telemetry/metrics"
+	"github.com/giantswarm/mcp-toolkit/telemetry/tracing"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/spf13/cobra"
 
 	"github.com/giantswarm/mcp-prometheus/internal/oauth"
-	"github.com/giantswarm/mcp-prometheus/internal/observability"
 	"github.com/giantswarm/mcp-prometheus/internal/server"
 	"github.com/giantswarm/mcp-prometheus/internal/tenancy"
 	"github.com/giantswarm/mcp-prometheus/internal/tools/prometheus"
@@ -54,8 +54,10 @@ with Prometheus metrics via the Model Context Protocol.
 
 Supports multiple transport types:
   - stdio: Standard input/output (default)
-  - sse: Server-Sent Events over HTTP
-  - streamable-http: Streamable HTTP transport
+  - sse: HTTP+SSE, deprecated by the MCP specification: use streamable-http
+  - streamable-http: Streamable HTTP transport, stateless
+
+The HTTP transports serve /healthz and /readyz on the same address.
 
 Environment Variables:
   PROMETHEUS_URL      - Optional: default Prometheus server URL
@@ -65,6 +67,15 @@ Environment Variables:
   PROMETHEUS_TOKEN    - Optional: Bearer token for authentication
   ALERTMANAGER_URL    - Optional: Alertmanager base URL for get_alertmanager_alerts
                         (Mimir: http://mimir-gateway.mimir/alertmanager); shares the auth above
+
+HTTP transports:
+  MCP_ALLOWED_HOSTS    - Optional: comma-separated Host values to accept, for a proxy that forwards to loopback
+  MCP_ALLOWED_ORIGINS  - Optional: comma-separated browser origins to trust besides the server's own
+
+Telemetry (OpenTelemetry's own variables, such as):
+  OTEL_EXPORTER_OTLP_ENDPOINT   - Export traces and metrics over OTLP
+  OTEL_METRICS_EXPORTER         - prometheus serves /metrics on OTEL_EXPORTER_PROMETHEUS_HOST:OTEL_EXPORTER_PROMETHEUS_PORT
+                                  (default localhost:9464)
 
 OAuth 2.1 (when --enable-oauth is set), read by mcp-oauth's oauthconfig:
   OAUTH_ISSUER                  - OAuth issuer URL (required)
@@ -108,9 +119,13 @@ Tenancy (when --enable-oauth is set):
 If PROMETHEUS_URL or PROMETHEUS_ORGID environment variables are not set,
 they can be provided as parameters to individual tool calls.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runServe(transport, debugMode, enableOAuth,
-				httpAddr, sseEndpoint, messageEndpoint, httpEndpoint,
-				metricsAddr, tenancyMode, staticTenants)
+			return runServe(httpConfig{
+				Transport:       transport,
+				Addr:            httpAddr,
+				SSEEndpoint:     sseEndpoint,
+				MessageEndpoint: messageEndpoint,
+				HTTPEndpoint:    httpEndpoint,
+			}, debugMode, enableOAuth, tenancyMode, staticTenants)
 		},
 	}
 
@@ -119,12 +134,13 @@ they can be provided as parameters to individual tool calls.`,
 	cmd.Flags().BoolVar(&enableOAuth, "enable-oauth", false, "Enable OAuth 2.1 authentication (requires the OAUTH_* env vars of mcp-oauth, including the OAUTH_DEX_* or OAUTH_GOOGLE_* ones of the selected OAUTH_PROVIDER; sse/streamable-http only)")
 
 	// Transport flags
-	cmd.Flags().StringVar(&transport, "transport", "stdio", "Transport type: stdio, sse, or streamable-http")
+	cmd.Flags().StringVar(&transport, "transport", "stdio", "Transport type: stdio, streamable-http, or sse (deprecated)")
 	cmd.Flags().StringVar(&httpAddr, "http-addr", ":8080", "HTTP server address (for sse and streamable-http transports)")
 	cmd.Flags().StringVar(&sseEndpoint, "sse-endpoint", "/sse", "SSE endpoint path (for sse transport)")
 	cmd.Flags().StringVar(&messageEndpoint, "message-endpoint", "/message", "Message endpoint path (for sse transport)")
 	cmd.Flags().StringVar(&httpEndpoint, "http-endpoint", "/mcp", "HTTP endpoint path (for streamable-http transport)")
-	cmd.Flags().StringVar(&metricsAddr, "metrics-addr", ":9091", "Address for the observability HTTP server (/metrics, /healthz, /readyz). Set to empty string to disable.")
+	cmd.Flags().StringVar(&metricsAddr, "metrics-addr", "", "No effect")
+	_ = cmd.Flags().MarkDeprecated("metrics-addr", "it has no effect: set OTEL_METRICS_EXPORTER=prometheus and OTEL_EXPORTER_PROMETHEUS_PORT; /healthz and /readyz are served on --http-addr")
 
 	// Tenancy flags (only relevant when --enable-oauth is set)
 	cmd.Flags().StringVar(&tenancyMode, "tenancy-mode", string(tenancy.ModeGrafanaOrganization),
@@ -135,32 +151,43 @@ they can be provided as parameters to individual tool calls.`,
 	return cmd
 }
 
-// runServe contains the main server logic with support for multiple transports
-func runServe(transport string, debugMode bool, enableOAuth bool,
-	httpAddr, sseEndpoint, messageEndpoint, httpEndpoint string,
-	metricsAddr string, tenancyMode string, staticTenants string) error {
+// telemetryShutdownTimeout bounds each telemetry flush on shutdown.
+const telemetryShutdownTimeout = 5 * time.Second
 
-	// Create the unified structured logger.
+// runServe runs the server on the configured transport until SIGINT or SIGTERM.
+func runServe(cfg httpConfig, debugMode, enableOAuth bool, tenancyMode, staticTenants string) error {
+	if err := validateTransport(cfg.Transport); err != nil {
+		return err
+	}
+
 	logLevel := slog.LevelInfo
 	if debugMode {
 		logLevel = slog.LevelDebug
 	}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel}))
+	logger := slog.New(logging.WithTraceContextAttrs(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel})))
 
-	// Setup graceful shutdown - listen for both SIGINT and SIGTERM
-	shutdownCtx, cancel := signal.NotifyContext(context.Background(),
-		os.Interrupt, syscall.SIGTERM)
+	shutdownCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	// Collect server context options; OAuth may append more below.
+	shutdownTracing, err := tracing.Init(shutdownCtx, tracing.WithServiceName(serverName), tracing.WithServiceVersion(rootCmd.Version))
+	if err != nil {
+		return fmt.Errorf("failed to initialise tracing: %w", err)
+	}
+	defer flushTelemetry(logger, "traces", shutdownTracing)
+
+	shutdownMetrics, err := metrics.Init(shutdownCtx, metrics.WithServiceName(serverName), metrics.WithServiceVersion(rootCmd.Version))
+	if err != nil {
+		return fmt.Errorf("failed to initialise metrics: %w", err)
+	}
+	defer flushTelemetry(logger, "metrics", shutdownMetrics)
+
 	serverOpts := []server.ServerOption{
 		server.WithSlogLogger(logger),
 	}
 
-	// OAuth 2.1 setup (SSE and streamable-http transports only).
 	var oauthHandler *handler.Handler
 	if enableOAuth {
-		if transport == "stdio" {
+		if cfg.Transport == transportStdio {
 			return fmt.Errorf("--enable-oauth is not supported with stdio transport")
 		}
 
@@ -168,7 +195,7 @@ func runServe(transport string, debugMode bool, enableOAuth bool,
 		if err != nil {
 			return fmt.Errorf("invalid OAuth configuration: %w", err)
 		}
-		h, cleanup, err := oauth.NewHandler(shutdownCtx, oauthSettings, oauthProtectedPaths(transport, httpEndpoint), logger)
+		h, cleanup, err := oauth.NewHandler(shutdownCtx, oauthSettings, oauthProtectedPaths(cfg.Transport, cfg.HTTPEndpoint), logger)
 		if err != nil {
 			return fmt.Errorf("failed to initialise OAuth handler: %w", err)
 		}
@@ -177,9 +204,9 @@ func runServe(transport string, debugMode bool, enableOAuth bool,
 
 		// Parse static group map from env: JSON object of group → [tenant IDs].
 		var groupMap map[string][]string
-		if raw := os.Getenv("TENANCY_STATIC_GROUP_MAP"); raw != "" {
+		if raw := os.Getenv(tenancy.EnvStaticGroupMap); raw != "" {
 			if err := json.Unmarshal([]byte(raw), &groupMap); err != nil {
-				return fmt.Errorf("TENANCY_STATIC_GROUP_MAP: invalid JSON: %w", err)
+				return fmt.Errorf("%s: invalid JSON: %w", tenancy.EnvStaticGroupMap, err)
 			}
 		}
 
@@ -200,7 +227,6 @@ func runServe(transport string, debugMode bool, enableOAuth bool,
 		logger.Info("OAuth 2.1 authentication enabled", "tenancy_mode", tenancyMode)
 	}
 
-	// Create server context
 	serverContext, err := server.NewServerContext(shutdownCtx, serverOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to create server context: %w", err)
@@ -211,80 +237,43 @@ func runServe(transport string, debugMode bool, enableOAuth bool,
 		}
 	}()
 
-	// Log configuration
 	config := serverContext.PrometheusConfig()
 	authMethod := "none"
 	if config.Username != "" && config.Password != "" {
-		authMethod = fmt.Sprintf("basic (username: %s)", config.Username)
+		authMethod = "basic"
 	} else if config.Token != "" {
 		authMethod = "bearer token"
 	}
 	logger.Info("Prometheus configuration",
-		"url", config.URL,
+		"url", logging.RedactHost(config.URL),
 		"auth", authMethod,
 		"org_id", config.OrgID,
-		"alertmanager_url", config.AlertmanagerURL,
+		"alertmanager_url", logging.RedactHost(config.AlertmanagerURL),
 	)
 
-	// Initialise observability (metrics + tracing)
-	metrics := observability.NewMetrics()
-	health := &observability.Health{}
-
-	tp, shutdownTracer, err := observability.NewTracerProvider(shutdownCtx, logger)
-	if err != nil {
-		return fmt.Errorf("failed to initialise OTel tracer: %w", err)
-	}
-	defer func() {
-		if err := shutdownTracer(context.Background()); err != nil {
-			logger.Error("Error flushing OTel spans", "error", err)
-		}
-	}()
-
-	inst := observability.NewInstrumentor(metrics, tp)
-
-	// Start observability HTTP server (/metrics, /healthz, /readyz) unless disabled.
-	// Listen is called synchronously so a port-conflict error fails startup immediately.
-	if metricsAddr != "" {
-		mux := observability.NewServer(metrics, health)
-		ln, err := observability.Listen(metricsAddr)
-		if err != nil {
-			return fmt.Errorf("failed to bind observability server: %w", err)
-		}
-		logger.Info("Observability server listening", "addr", metricsAddr)
-		go func() {
-			if err := observability.Serve(shutdownCtx, ln, mux); err != nil {
-				logger.Error("Observability server stopped", "error", err)
-			}
-		}()
-	}
-
-	// Create MCP server
-	mcpSrv := mcpserver.NewMCPServer("mcp-prometheus", rootCmd.Version,
-		mcpserver.WithToolCapabilities(true),
-		mcpserver.WithInputSchemaValidation(),
-		brandmcpgo.WithIcon(prometheusLogo),
-	)
-
-	// Register Prometheus tools with observability instrumentation
-	if err := prometheus.RegisterPrometheusTools(mcpSrv, serverContext, inst.Wrap); err != nil {
+	mcpSrv := newMCPServer(rootCmd.Version, logger)
+	if err := prometheus.RegisterPrometheusTools(mcpSrv, serverContext); err != nil {
 		return fmt.Errorf("failed to register Prometheus tools: %w", err)
 	}
 
-	// Mark server as ready after all tools are registered
-	health.SetReady(true)
+	logger.Info("Starting MCP Prometheus server", "transport", cfg.Transport)
+	if cfg.Transport == transportStdio {
+		if err := mcpserver.ServeStdio(mcpSrv); err != nil {
+			return fmt.Errorf("server stopped with error: %w", err)
+		}
+		return nil
+	}
 
-	logger.Info("Starting MCP Prometheus server", "transport", transport)
+	warnHTTPDeprecations(logger, cfg, oauthHandler != nil)
+	return serveHTTP(shutdownCtx, cfg, mcpSrv, oauthHandler, httpx.OriginPolicyFromEnv(), logger)
+}
 
-	// Start the appropriate server based on transport type
-	switch transport {
-	case "stdio":
-		return runStdioServer(mcpSrv, logger)
-	case "sse":
-		return runSSEServer(mcpSrv, httpAddr, sseEndpoint, messageEndpoint, shutdownCtx, logger, oauthHandler)
-	case "streamable-http":
-		return runStreamableHTTPServer(mcpSrv, httpAddr, httpEndpoint, shutdownCtx, logger, oauthHandler)
-	default:
-		return fmt.Errorf("unsupported transport type: %s (supported: stdio, sse, streamable-http)", transport)
+// flushTelemetry exports what one signal still holds and closes its exporter.
+func flushTelemetry(logger *slog.Logger, signalName string, shutdown func(context.Context) error) {
+	ctx, cancel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
+	defer cancel()
+	if err := shutdown(ctx); err != nil {
+		logger.Error("Telemetry shutdown failed", "signal", signalName, "error", err)
 	}
 }
 
@@ -301,183 +290,4 @@ func parseTenants(s string) []string {
 		}
 	}
 	return result
-}
-
-// serveHTTPWithShutdown binds a TCP listener, serves with the given handler, and
-// shuts down gracefully when ctx is cancelled.
-func serveHTTPWithShutdown(ctx context.Context, addr string, handler http.Handler) error {
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("listen %s: %w", addr, err)
-	}
-
-	srv := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-
-	errCh := make(chan error, 1)
-	go func() {
-		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
-			errCh <- err
-		}
-		close(errCh)
-	}()
-
-	select {
-	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("shutdown: %w", err)
-		}
-		return nil
-	case err := <-errCh:
-		return err
-	}
-}
-
-// oauthProtectedPaths returns the MCP endpoint paths the OAuth server
-// describes as protected resources of their own (RFC 9728), so that a token
-// for "<issuer><path>" is accepted there. With the SSE transport a client
-// presents one token at both the SSE and the message endpoint, so they stay
-// under the issuer's resource.
-func oauthProtectedPaths(transport, httpEndpoint string) []string {
-	if transport == "streamable-http" {
-		return []string{httpEndpoint}
-	}
-	return nil
-}
-
-// registerOAuthRoutes mounts all OAuth 2.1 endpoints onto mux and wraps each
-// MCP handler with ValidateToken middleware.
-func registerOAuthRoutes(mux *http.ServeMux, h *handler.Handler, mcpPath string, mcpHandlers map[string]http.Handler) {
-	h.RegisterAuthorizationServerMetadataRoutes(mux)
-	h.RegisterProtectedResourceMetadataRoutes(mux, mcpPath)
-	mux.HandleFunc("/oauth/authorize", h.ServeAuthorization)
-	mux.HandleFunc("/oauth/callback", h.ServeCallback)
-	mux.HandleFunc("/oauth/token", h.ServeToken)
-	mux.HandleFunc("/oauth/register", h.ServeClientRegistration)
-	mux.HandleFunc("/oauth/revoke", h.ServeTokenRevocation)
-	for path, handler := range mcpHandlers {
-		mux.Handle(path, h.ValidateToken(handler))
-	}
-}
-
-// runStdioServer runs the server with STDIO transport
-func runStdioServer(mcpSrv *mcpserver.MCPServer, logger *slog.Logger) error {
-	// Start the server in a goroutine so we can handle shutdown signals
-	serverDone := make(chan error, 1)
-	go func() {
-		defer close(serverDone)
-		if err := mcpserver.ServeStdio(mcpSrv); err != nil {
-			serverDone <- err
-		}
-	}()
-
-	// Wait for server completion
-	if err := <-serverDone; err != nil {
-		return fmt.Errorf("server stopped with error: %w", err)
-	}
-	logger.Info("Server stopped normally")
-
-	logger.Info("Server gracefully stopped")
-	return nil
-}
-
-// runSSEServer runs the server with SSE transport.
-// When oauthHandler is non-nil, a custom HTTP mux is built with OAuth 2.1
-// endpoints and the SSE/message paths are protected with ValidateToken.
-func runSSEServer(mcpSrv *mcpserver.MCPServer, addr, sseEndpoint, messageEndpoint string, ctx context.Context, logger *slog.Logger, oauthHandler *handler.Handler) error {
-	logger.Debug("SSE server configuration", "addr", addr, "sse_endpoint", sseEndpoint, "message_endpoint", messageEndpoint, "oauth", oauthHandler != nil)
-
-	sseServer := mcpserver.NewSSEServer(mcpSrv,
-		mcpserver.WithSSEEndpoint(sseEndpoint),
-		mcpserver.WithMessageEndpoint(messageEndpoint),
-	)
-
-	logger.Info("SSE server starting", "addr", addr, "sse_endpoint", sseEndpoint, "message_endpoint", messageEndpoint)
-
-	if oauthHandler != nil {
-		// OAuth path: custom mux with protected MCP routes.
-		mux := http.NewServeMux()
-		registerOAuthRoutes(mux, oauthHandler, sseEndpoint, map[string]http.Handler{
-			sseEndpoint:     sseServer.SSEHandler(),
-			messageEndpoint: sseServer.MessageHandler(),
-		})
-		logger.Info("OAuth 2.1 endpoints mounted", "path", "/oauth/*")
-		return serveHTTPWithShutdown(ctx, addr, mux)
-	}
-
-	// No OAuth: use the SSE server's built-in Start/Shutdown lifecycle.
-	serverDone := make(chan error, 1)
-	go func() {
-		defer close(serverDone)
-		if err := sseServer.Start(addr); err != nil {
-			serverDone <- err
-		}
-	}()
-
-	select {
-	case <-ctx.Done():
-		logger.Info("Shutdown signal received, stopping SSE server")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := sseServer.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("error shutting down SSE server: %w", err)
-		}
-	case err := <-serverDone:
-		if err != nil {
-			return fmt.Errorf("SSE server stopped with error: %w", err)
-		}
-	}
-
-	logger.Info("SSE server gracefully stopped")
-	return nil
-}
-
-// runStreamableHTTPServer runs the server with Streamable HTTP transport.
-// When oauthHandler is non-nil, MCP requests are protected with ValidateToken.
-func runStreamableHTTPServer(mcpSrv *mcpserver.MCPServer, addr, endpoint string, ctx context.Context, logger *slog.Logger, oauthHandler *handler.Handler) error {
-	httpServer := mcpserver.NewStreamableHTTPServer(mcpSrv,
-		mcpserver.WithEndpointPath(endpoint),
-	)
-
-	logger.Info("Streamable HTTP server starting", "addr", addr, "endpoint", endpoint)
-
-	if oauthHandler != nil {
-		// OAuth path: custom mux with protected MCP route.
-		mux := http.NewServeMux()
-		registerOAuthRoutes(mux, oauthHandler, endpoint, map[string]http.Handler{
-			endpoint: httpServer,
-		})
-		logger.Info("OAuth 2.1 endpoints mounted", "path", "/oauth/*")
-		return serveHTTPWithShutdown(ctx, addr, mux)
-	}
-
-	// No OAuth: use the streamable HTTP server's built-in lifecycle.
-	serverDone := make(chan error, 1)
-	go func() {
-		defer close(serverDone)
-		if err := httpServer.Start(addr); err != nil {
-			serverDone <- err
-		}
-	}()
-
-	select {
-	case <-ctx.Done():
-		logger.Info("Shutdown signal received, stopping HTTP server")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := httpServer.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("error shutting down HTTP server: %w", err)
-		}
-	case err := <-serverDone:
-		if err != nil {
-			return fmt.Errorf("HTTP server stopped with error: %w", err)
-		}
-	}
-
-	logger.Info("HTTP server gracefully stopped")
-	return nil
 }

@@ -66,3 +66,12 @@ func TestNewResolverForMode_Static_EmptyConfig(t *testing.T) {
 		t.Fatal("expected error for static mode with empty tenants and empty groups, got nil")
 	}
 }
+
+// A tenant list for everyone beside a group map would grant more or less than
+// one of the two settings says.
+func TestNewResolverForMode_Static_BothSettings(t *testing.T) {
+	_, err := NewResolverForMode(ModeStatic, []string{tenantProdEU}, map[string][]string{groupTeamOps: {tenantProdEU}})
+	if err == nil {
+		t.Fatal("expected error for static mode with both tenants and a group map, got nil")
+	}
+}

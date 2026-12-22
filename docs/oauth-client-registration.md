@@ -8,9 +8,11 @@ the upstream login. No trusted-client or consent bypass is configured by default
 
 Prefer pre-registration for known clients and CIMD for unfamiliar clients.
 [MCP 2026-07-28 deprecates Dynamic Client Registration (DCR)](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration#dynamic-client-registration).
-DCR remains a compatibility fallback: its configuration, registration endpoint
-and conditional discovery advertisement continue to work. Enabling CIMD does
-not open unauthenticated DCR. Keep the existing registration access controls.
+The chart turns DCR off by default (`OAUTH_ENABLE_DYNAMIC_CLIENT_REGISTRATION=false`):
+no registration endpoint is served or advertised. Turn it on for a client that
+needs it with `oauth.authorizationServer.dynamicClientRegistration.enabled`, and
+require an initial access token
+(`oauth.authorizationServer.dynamicClientRegistration.initialAccessToken`).
 The [specification's deprecated registry](https://modelcontextprotocol.io/specification/2026-07-28/deprecated)
 allows removal in the first specification revision released on or after
 2027-07-28. This is not a scheduled mcp-oauth removal date.

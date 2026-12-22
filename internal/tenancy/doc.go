@@ -5,8 +5,8 @@
 //   - grafana-organization ([ModeGrafanaOrganization]): reads GrafanaOrganization
 //     CRDs from the Kubernetes API. Each CRD specifies which Dex groups can access
 //     which Mimir tenants via spec.rbac and spec.tenants, and which types each
-//     tenant carries (data, alerting). Results are cached for 60 seconds per
-//     unique group set to reduce API-server load.
+//     tenant carries (data, alerting). The list is cached for 60 seconds, and
+//     for up to 5 minutes while the Kubernetes API fails.
 //
 //   - static ([ModeStatic]): returns a fixed tenant list or a group→tenants mapping
 //     from configuration. No Kubernetes access is required. Two sub-modes exist:
