@@ -2,6 +2,29 @@
 
 Generated from the registered tools by `TestToolsDocIsCurrent`; regenerate with `make tools-doc`.
 
+## Structured content
+
+`execute_query`, `execute_range_query`, `list_label_names`, `list_label_values` and `find_series` answer with text and, next to it, `structuredContent` matching the tool's output schema. The query tools return the Prometheus API `data` object, `resultType` and `result`; sample values are strings, so `NaN`, `+Inf` and `-Inf` come through, and a native histogram sample is under `histogram` (vector) or `histograms` (matrix). `result` keeps the backend's order, while the text sorts a matrix by its labels. The listing tools return their list as `result`: label names, label values or label sets. Query statistics are not part of it. Error results carry no `structuredContent`.
+
+```jsonc
+// execute_query
+{"resultType":"vector","result":[{"metric":{"job":"a"},"value":[1700000000,"1"]}]}
+// execute_range_query
+{"resultType":"matrix","result":[{"metric":{"job":"a"},"values":[[1700000000,"1"],[1700000060,"NaN"]]}]}
+// list_label_names, list_label_values
+{"result":["a","b"]}
+// find_series, with a backend warning
+{"result":[{"__name__":"up","job":"a"}],"warnings":["results truncated due to limit"]}
+```
+
+The backend's warnings and info annotations are in `warnings` and `infos`. The query tools' text does not print them, so for a query a partial response, or a result cut to `limit`, shows only there, if the backend warns about it. A capped answer holds at most 10 of each, the last then counting the rest, and cuts each message to 300 bytes plus `...`.
+
+`structuredContent` is at most 50000 bytes of JSON, so it can be cut while the text is complete. Entries are complete and kept from the start, and `truncated` then gives `total` (entries the backend returned), `omitted`, `reason` and `narrow`. An entry that does not fit ends the list: an empty `result` with `truncated` set means the data is too large, not that there is none. `find_series` and `list_label_values` also list no more entries than `limit` or their default allows. The text and `structuredContent` are cut separately, so they may stop at different entries.
+
+`"unlimited": "true"` lifts both caps on the query tools; the answer then carries the result twice, which roughly doubles its size and the server's peak memory.
+
+## Tool list
+
 | Tool | Kind |
 |---|---|
 | `check_ready` | read-only |

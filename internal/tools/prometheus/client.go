@@ -150,6 +150,8 @@ func NewClient(config server.PrometheusConfig, logger *slog.Logger) (*Client, er
 type QueryResult struct {
 	ResultType string      `json:"resultType"`
 	Result     interface{} `json:"result"`
+	Warnings   []string    `json:"warnings,omitempty"`
+	Infos      []string    `json:"infos,omitempty"`
 }
 
 // ExecuteQuery executes an instant PromQL query
@@ -189,6 +191,8 @@ func (c *Client) ExecuteQuery(ctx context.Context, query string, timeParam strin
 	return &QueryResult{
 		ResultType: result.Type().String(),
 		Result:     result,
+		Warnings:   warnings,
+		Infos:      infos,
 	}, nil
 }
 
@@ -262,6 +266,8 @@ func (c *Client) ExecuteQueryWithOptions(ctx context.Context, query string, time
 	return &QueryResult{
 		ResultType: result.Type().String(),
 		Result:     result,
+		Warnings:   warnings,
+		Infos:      infos,
 	}, nil
 }
 
@@ -314,6 +320,8 @@ func (c *Client) ExecuteRangeQuery(ctx context.Context, query, start, end, step 
 	return &QueryResult{
 		ResultType: result.Type().String(),
 		Result:     result,
+		Warnings:   warnings,
+		Infos:      infos,
 	}, nil
 }
 
@@ -399,6 +407,8 @@ func (c *Client) ExecuteRangeQueryWithOptions(ctx context.Context, query, start,
 	return &QueryResult{
 		ResultType: result.Type().String(),
 		Result:     result,
+		Warnings:   warnings,
+		Infos:      infos,
 	}, nil
 }
 

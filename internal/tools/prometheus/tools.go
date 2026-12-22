@@ -101,8 +101,9 @@ const (
 	prometheusOnlyDetails = "Prometheus only."
 
 	// maxListedSeries and maxListedLabelValues are how many series and label
-	// values find_series and list_label_values print when no limit is given.
-	// An explicit limit replaces them; MaxResultLength still bounds the text.
+	// values find_series and list_label_values list, in the text and in
+	// structuredContent, when no limit is given. An explicit limit replaces
+	// them; MaxResultLength still bounds each of the two.
 	maxListedSeries      = 50
 	maxListedLabelValues = 100
 
@@ -355,6 +356,7 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 	registerPrometheusTools(s, client, sc, middleware, toolExecuteQuery, tooldescmcpgo.Describe("Run a PromQL instant query: the value of a metric or expression at one point in time.",
 		"For values over a time window use execute_range_query; for metric names use list_label_values with label __name__, for label names list_label_names."),
 		TruncationAdvice, handleExecuteQuery, withQueryEnhancementParams(
+			withOutputSchema(queryOutputSchema),
 			mcp.WithString("query", mcp.Required(), mcp.Description("PromQL query string")),
 			mcp.WithString("time", mcp.Description("RFC3339 or Unix timestamp; default now")),
 		)...)
@@ -362,6 +364,7 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 	registerPrometheusTools(s, client, sc, middleware, toolExecuteRangeQuery, tooldescmcpgo.Describe("Run a PromQL range query: the values of a metric or expression over a time window, one sample per step.",
 		"For a single point in time use execute_query."),
 		TruncationAdvice, handleExecuteRangeQuery, withQueryEnhancementParams(
+			withOutputSchema(queryOutputSchema),
 			mcp.WithString("query", mcp.Required(), mcp.Description("PromQL query string")),
 			mcp.WithString("start", mcp.Required(), mcp.Description("Start time (RFC3339 or Unix timestamp)")),
 			mcp.WithString("end", mcp.Required(), mcp.Description("End time (RFC3339 or Unix timestamp)")),
@@ -380,6 +383,7 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 	registerPrometheusTools(s, client, sc, middleware, "list_label_names", tooldescmcpgo.Describe("List the label names of the stored series, optionally of those matching a selector.",
 		"For one label's values use list_label_values."),
 		discoveryAdvice, handleListLabelNames, withTimeFilteringParams(withLabelMatchingParams(
+			withOutputSchema(stringListOutputSchema),
 			withLimitParam(),
 		)...)...)
 
@@ -387,6 +391,7 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 		fmt.Sprintf("Lists %d values unless limit says otherwise, and never more than the response cap; narrow with matches. "+
 			"For the full label sets of matching series use find_series.", maxListedLabelValues)),
 		discoveryAdvice, handleListLabelValues, withTimeFilteringParams(withLabelMatchingParams(
+			withOutputSchema(stringListOutputSchema),
 			mcp.WithString("label", mcp.Required(), mcp.Description("Label name")),
 			withLimitParam(),
 		)...)...)
@@ -395,6 +400,7 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 		fmt.Sprintf("Lists %d series unless limit says otherwise, and never more than the response cap; narrow with matches. "+
 			"Returns labels, not samples: for values use execute_query.", maxListedSeries)),
 		discoveryAdvice, handleFindSeries, withTimeFilteringParams(
+			withOutputSchema(seriesOutputSchema),
 			mcp.WithArray("matches", mcp.Required(), mcp.Description("Array of label matchers (e.g., ['{job=\"prometheus\"}', '{__name__=~\"http_.*\"}'])")),
 			withLimitParam(),
 		)...)
@@ -521,6 +527,37 @@ func formatQueryResult(resultType string, result any, unlimited bool) string {
 		return "⚠️  WARNING: Unlimited output enabled - this response may be very large and could impact performance.\n\n" + resultStr
 	}
 	return resultStr
+}
+
+// queryToolResult is the result of a successful query tool call: the formatted
+// text and the structured data, both size-capped unless unlimited.
+func queryToolResult(result *QueryResult, unlimited bool) (*mcp.CallToolResult, error) {
+	maxLen := MaxResultLength
+	if unlimited {
+		maxLen = 0
+	}
+	data, err := queryData(result, maxLen)
+	if err != nil {
+		return mcp.NewToolResultErrorf("Error encoding query result: %v", err), nil
+	}
+	return mcp.NewToolResultStructured(data, formatQueryResult(result.ResultType, result.Result, unlimited)), nil
+}
+
+// listingToolResult is the result of a successful listing tool call: the text
+// and, within MaxResultLength, the structured data. It holds as many entries
+// as the caller's limit, else def, allows (both unset for all).
+func listingToolResult[E any](text string, entries []E, limit string, def int, warnings, infos []string) (*mcp.CallToolResult, error) {
+	maxEntries := listLimit(limit, def)
+	reason := fmt.Sprintf("limit %d", maxEntries)
+	if listLimit(limit, 0) == 0 {
+		reason = fmt.Sprintf("default limit %d", maxEntries)
+	}
+	data := structuredData{Warnings: boundNotes(warnings), Infos: boundNotes(infos)}
+	data, err := cappedData(data, entries, maxEntries, reason, MaxResultLength, listingNarrowing)
+	if err != nil {
+		return mcp.NewToolResultErrorf("Error encoding result: %v", err), nil
+	}
+	return mcp.NewToolResultStructured(data, text), nil
 }
 
 // Helper function to extract parameters
@@ -750,16 +787,7 @@ func handleExecuteQuery(ctx context.Context, request mcp.CallToolRequest, client
 		}, nil
 	}
 
-	formattedResult := formatQueryResult(result.ResultType, result.Result, unlimited)
-
-	return &mcp.CallToolResult{
-		Content: []mcp.Content{
-			mcp.TextContent{
-				Type: contentTypeText,
-				Text: formattedResult,
-			},
-		},
-	}, nil
+	return queryToolResult(result, unlimited)
 }
 
 // handleExecuteRangeQuery handles the execute_range_query tool with enhanced parameters
@@ -851,16 +879,7 @@ func handleExecuteRangeQuery(ctx context.Context, request mcp.CallToolRequest, c
 		}, nil
 	}
 
-	formattedResult := formatQueryResult(result.ResultType, result.Result, unlimited)
-
-	return &mcp.CallToolResult{
-		Content: []mcp.Content{
-			mcp.TextContent{
-				Type: contentTypeText,
-				Text: formattedResult,
-			},
-		},
-	}, nil
+	return queryToolResult(result, unlimited)
 }
 
 // handleGetMetricMetadata handles the get_metric_metadata tool with enhanced options
@@ -990,14 +1009,7 @@ func handleListLabelNames(ctx context.Context, request mcp.CallToolRequest, clie
 		responseText += fmt.Sprintf("\nInfo: %v", result.Infos)
 	}
 
-	return &mcp.CallToolResult{
-		Content: []mcp.Content{
-			mcp.TextContent{
-				Type: contentTypeText,
-				Text: responseText,
-			},
-		},
-	}, nil
+	return listingToolResult(responseText, result.LabelNames, "", 0, result.Warnings, result.Infos)
 }
 
 // handleListLabelValues handles the list_label_values tool
@@ -1056,14 +1068,7 @@ func handleListLabelValues(ctx context.Context, request mcp.CallToolRequest, cli
 		responseText += fmt.Sprintf("\nInfo: %v", result.Infos)
 	}
 
-	return &mcp.CallToolResult{
-		Content: []mcp.Content{
-			mcp.TextContent{
-				Type: contentTypeText,
-				Text: responseText,
-			},
-		},
-	}, nil
+	return listingToolResult(responseText, result.LabelValues, options.Limit, maxListedLabelValues, result.Warnings, result.Infos)
 }
 
 // listLimit is how many entries to print: the caller's limit when it is a
@@ -1150,14 +1155,7 @@ func handleFindSeries(ctx context.Context, request mcp.CallToolRequest, client *
 		responseText += fmt.Sprintf("\nInfo: %v", result.Infos)
 	}
 
-	return &mcp.CallToolResult{
-		Content: []mcp.Content{
-			mcp.TextContent{
-				Type: contentTypeText,
-				Text: responseText,
-			},
-		},
-	}, nil
+	return listingToolResult(responseText, result.Series, options.Limit, maxListedSeries, result.Warnings, result.Infos)
 }
 
 // handleGetRules handles the get_rules tool
