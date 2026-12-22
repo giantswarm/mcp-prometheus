@@ -6,13 +6,17 @@ import (
 	"github.com/giantswarm/mcp-prometheus/internal/server"
 )
 
+// EnvStaticGroupMap is the environment variable with the group→tenants map of
+// [ModeStatic], a JSON object.
+const EnvStaticGroupMap = "TENANCY_STATIC_GROUP_MAP"
+
 // Mode identifies which tenancy resolution strategy is active.
 type Mode string
 
 const (
 	// ModeGrafanaOrganization resolves tenants via GrafanaOrganization CRDs in the
 	// Kubernetes cluster. Requires in-cluster credentials and a ClusterRole granting
-	// get/list/watch on grafanaorganizations.
+	// list on grafanaorganizations.
 	ModeGrafanaOrganization Mode = "grafana-organization"
 
 	// ModeStatic resolves tenants from a fixed configuration supplied at startup.
@@ -37,9 +41,8 @@ const (
 // For [ModeGrafanaOrganization] the resolver uses in-cluster Kubernetes credentials;
 // staticTenants and groupMap are ignored.
 //
-// For [ModeStatic] a [StaticResolver] is returned. When groupMap is non-nil and
-// non-empty, it is used for group-based resolution and staticTenants is ignored.
-// Otherwise staticTenants is returned for every authenticated user.
+// For [ModeStatic] a [StaticResolver] is returned: group-based with groupMap, or
+// staticTenants for every authenticated user. Exactly one of the two must be set.
 //
 // For [ModeNone] a nil resolver is returned without error; callers treat a nil
 // resolver as "no tenancy" and pass any explicit org_id through unchanged.
@@ -51,9 +54,11 @@ func NewResolverForMode(mode Mode, staticTenants []string, groupMap map[string][
 	case ModeGrafanaOrganization:
 		return NewInClusterResolver()
 	case ModeStatic:
-		if len(staticTenants) == 0 && len(groupMap) == 0 {
-			return nil, fmt.Errorf("tenancy: static mode requires at least one tenant or group mapping; " +
-				"set MCP_STATIC_TENANTS or MCP_STATIC_GROUPS, otherwise every authenticated request will be denied")
+		switch {
+		case len(staticTenants) == 0 && len(groupMap) == 0:
+			return nil, fmt.Errorf("tenancy: static mode requires tenants: set --static-tenants for every authenticated user, or %s per group", EnvStaticGroupMap)
+		case len(staticTenants) > 0 && len(groupMap) > 0:
+			return nil, fmt.Errorf("tenancy: static mode takes --static-tenants, which grants every authenticated user, or %s, which grants per group, not both", EnvStaticGroupMap)
 		}
 		return NewStaticResolver(staticTenants, groupMap), nil
 	case ModeNone:

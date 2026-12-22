@@ -1,0 +1,76 @@
+# The values the installations set together: the shared configuration, the
+# credentials revision, and the deprecated private-address switches some
+# installations still carry. The values schema and the templates accept all of
+# them.
+#
+# Run with: helm unittest ./helm/mcp-prometheus
+
+suite: Values the installations set
+templates:
+  - templates/deployment.yaml
+  - templates/httproute.yaml
+release:
+  name: mcp-prometheus
+  namespace: mcp-prometheus
+set:
+  gatewayAPI:
+    enabled: true
+    httpRoute:
+      parentRefs: [{name: giantswarm-default, namespace: envoy-gateway-system}]
+      hostnames: [mcp-prometheus.example.com]
+    backendTrafficPolicy: {enabled: true}
+  monitoring:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+      labels: {observability.giantswarm.io/tenant: giantswarm}
+  app:
+    oauth:
+      enabled: true
+      existingSecret: mcp-prometheus-oauth-credentials
+      existingSecretChecksum: revision-1
+      allowPrivateIPJWKS: true
+      allowPrivateURLs: true
+      dexCASecret: {name: mcp-prometheus-dex-ca}
+      trustedAudiences: [muster, dex-k8s-authenticator]
+      storage:
+        type: valkey
+        valkey:
+          url: mcp-prometheus-valkey.mcp-prometheus.svc:6379
+          keyPrefix: "mcp:"
+          existingSecret: mcp-prometheus-valkey-auth
+          secretKeyPassword: default
+    tenancy: {mode: grafana-organization}
+    env:
+      - {name: MCP_ALLOW_BACKEND_URL_OVERRIDES, value: "false"}
+      - {name: PROMETHEUS_URL, value: http://mimir-gateway.mimir.svc.cluster.local/prometheus}
+      - {name: MCP_OAUTH_ISSUER, value: https://mcp-prometheus.example.com}
+      - {name: DEX_ISSUER_URL, value: https://dex.example.com}
+      - {name: DEX_CLIENT_ID, value: client}
+      - {name: DEX_REDIRECT_URL, value: https://mcp-prometheus.example.com/oauth/callback}
+tests:
+  - it: keeps the stored sessions, the credentials and the backend restriction
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_VALKEY_ADDR, value: mcp-prometheus-valkey.mcp-prometheus.svc:6379}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OAUTH_VALKEY_KEY_PREFIX, value: "mcp:"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: MCP_ALLOW_BACKEND_URL_OVERRIDES, value: "false"}
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --tenancy-mode=grafana-organization
+      - equal:
+          path: spec.template.metadata.annotations["checksum/oauth-secret"]
+          value: revision-1
+
+  - it: routes the public hostname
+    template: templates/httproute.yaml
+    asserts:
+      - equal:
+          path: spec.hostnames
+          value: [mcp-prometheus.example.com]

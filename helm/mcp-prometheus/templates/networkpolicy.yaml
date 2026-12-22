@@ -1,0 +1,2 @@
+{{- include "mcp-prometheus.resolveValues" . -}}
+{{ include "helm-mcp-lib.networkPolicy" . }}

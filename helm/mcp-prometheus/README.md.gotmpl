@@ -1,8 +1,8 @@
 {{ template "chart.header" . }}
 {{ template "chart.deprecationWarning" . }}
 
-CIMD is enabled by default. DCR is deprecated by MCP 2026-07-28 and remains a
-compatibility fallback; see the [OAuth registration guide](../../docs/oauth-client-registration.md).
+CIMD is enabled by default. DCR, which MCP 2026-07-28 deprecates, is off by default;
+see the [OAuth registration guide](../../docs/oauth-client-registration.md).
 
 {{ template "chart.description" . }}
 
@@ -16,20 +16,17 @@ compatibility fallback; see the [OAuth registration guide](../../docs/oauth-clie
 
 ## Rolling on credential rotation
 
-The server reads its OAuth credentials (the Dex or Google client secret, the
-token encryption key, the Valkey password) from a Secret at start and never
-again. The pod template carries a `checksum/oauth-secret` annotation so a
-changed credential restarts the server:
+The server reads its OAuth credentials (the client secret, the token encryption
+key, the Valkey password) from files under `/etc/mcp-oauth` at start and never
+again, so a rotated credential reaches it only with a new pod:
 
-- With `app.oauth.existingSecret` empty the chart renders the Secret from
-  `app.oauth.dexClientSecret` (or `googleClientSecret`), `app.oauth.encryptionKey`
-  and `app.oauth.storage.valkey.password`; the annotation is the SHA-256 of that
-  Secret's data and follows every change of those values.
-- With `app.oauth.existingSecret` set the chart cannot read the Secret; the
-  annotation is `app.oauth.existingSecretChecksum` verbatim. Change it in the
-  same change that rotates the Secret (a hash over the new data, a counter, a
-  date). A Flux `HelmRelease` can instead feed the Secret's keys into the values
-  above through `valuesFrom` entries with `targetPath`, so the chart renders the
-  Secret itself and the checksum follows the rotation on its own.
+- The encryption key the chart generates (`oauth.encryptionKey.secretKeyRef`
+  unset) is never rotated; the pod carries its `checksum/oauth-encryption-key`.
+- The deprecated `app.oauth` block's chart-rendered Secret
+  (`app.oauth.dexClientSecret`, `app.oauth.encryptionKey`) is hashed into the
+  `checksum/oauth-secret` annotation, which follows every change of those values.
+- A Secret of your own cannot be read by the chart. Change a `podAnnotations`
+  entry (a hash over the new data, a counter, a date) in the same change that
+  rotates the Secret.
 
 {{ template "chart.valuesSection" . }}

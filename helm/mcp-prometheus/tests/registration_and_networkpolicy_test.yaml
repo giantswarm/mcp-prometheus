@@ -1,0 +1,48 @@
+# The muster registration and the NetworkPolicy, both the library's and off by
+# default.
+#
+# Run with: helm unittest ./helm/mcp-prometheus
+
+suite: muster registration and NetworkPolicy
+templates:
+  - templates/mcpserver.yaml
+  - templates/networkpolicy.yaml
+release:
+  name: mcp-prometheus
+  namespace: mcp-prometheus
+tests:
+  - it: renders neither by default
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: registers the server with muster
+    template: templates/mcpserver.yaml
+    set:
+      muster.mcpServer.enabled: true
+      muster.mcpServer.name: prometheus
+    asserts:
+      - isKind: {of: MCPServer}
+      - equal: {path: metadata.name, value: prometheus}
+      - equal:
+          path: spec.url
+          value: http://mcp-prometheus.mcp-prometheus.svc.cluster.local:8080/mcp
+
+  - it: admits muster, Teleport and the collectors
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.enabled: true
+    asserts:
+      - isKind: {of: NetworkPolicy}
+      - contains:
+          path: spec.ingress
+          content:
+            from:
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: agent-platform}}
+                podSelector: {matchLabels: {app.kubernetes.io/name: muster}}
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+                podSelector: {matchLabels: {app: teleport-kube-agent}}
+            ports:
+              - {port: http, protocol: TCP}
+      - contains:
+          path: spec.egress
+          content: {}
