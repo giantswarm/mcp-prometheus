@@ -27,7 +27,6 @@ tests:
             - --sse-endpoint=/sse
             - --message-endpoint=/message
             - --http-endpoint=/mcp
-            - --metrics-addr=:9091
       - contains:
           path: spec.template.spec.containers[0].ports
           content: {name: metrics, containerPort: 9091, protocol: TCP}
@@ -54,18 +53,37 @@ tests:
           path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
           value: true
 
-  - it: probes the metrics port
+  - it: serves the metrics on the metrics port
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_METRICS_EXPORTER, value: prometheus}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_EXPORTER_PROMETHEUS_PORT, value: "9091"}
+
+  - it: exports traces over OTLP
+    template: templates/deployment.yaml
+    set:
+      observability.otel.endpoint: http://otlp-gateway.example.svc:4317
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: http://otlp-gateway.example.svc:4317}
+
+  - it: probes the http port
     template: templates/deployment.yaml
     asserts:
       - equal:
           path: spec.template.spec.containers[0].livenessProbe.httpGet
-          value: {path: /healthz, port: metrics}
+          value: {path: /healthz, port: http}
       - equal:
           path: spec.template.spec.containers[0].readinessProbe.httpGet
-          value: {path: /readyz, port: metrics}
+          value: {path: /readyz, port: http}
       - equal:
           path: spec.template.spec.containers[0].startupProbe.httpGet
-          value: {path: /healthz, port: metrics}
+          value: {path: /healthz, port: http}
 
   - it: merges probe settings over the default
     template: templates/deployment.yaml
@@ -77,19 +95,19 @@ tests:
           value: 30
       - equal:
           path: spec.template.spec.containers[0].livenessProbe.httpGet.port
-          value: metrics
+          value: http
 
-  - it: checks the http port while metrics are off
+  - it: keeps the probes while metrics are off
     template: templates/deployment.yaml
     set:
       observability.metrics.enabled: false
     asserts:
       - equal:
-          path: spec.template.spec.containers[0].livenessProbe
-          value: {tcpSocket: {port: http}, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3}
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value: {path: /healthz, port: http}
       - contains:
-          path: spec.template.spec.containers[0].args
-          content: --metrics-addr=
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_METRICS_EXPORTER, value: none}
       - notContains:
           path: spec.template.spec.containers[0].ports
           content: {name: metrics, containerPort: 9091, protocol: TCP}
@@ -100,10 +118,6 @@ tests:
       monitoring.serviceMonitor.labels:
         observability.giantswarm.io/tenant: giantswarm
     asserts:
-      - template: templates/deployment.yaml
-        contains:
-          path: spec.template.spec.containers[0].args
-          content: --metrics-addr=:9091
       - template: templates/service.yaml
         contains:
           path: spec.ports
@@ -134,11 +148,11 @@ tests:
           value:
             matches:
               - path: {type: PathPrefix, value: /}
-            timeouts: {request: 0s}
+            timeouts: {request: 150s}
             backendRefs:
               - {name: mcp-prometheus, port: 8080}
 
-  - it: disables the route's request timeout, which the MCP streams outlive
+  - it: keeps the route's request timeout above the server's tool timeout
     set:
       httpRoute.enabled: true
       httpRoute.parentRefs: [{name: giantswarm-default, namespace: envoy-gateway-system}]
@@ -149,7 +163,7 @@ tests:
           value:
             - matches:
                 - path: {type: PathPrefix, value: /}
-              timeouts: {request: 0s}
+              timeouts: {request: 150s}
               backendRefs:
                 - {name: mcp-prometheus, port: 8080}
 
@@ -177,7 +191,7 @@ tests:
         hasDocuments:
           count: 0
 
-  - it: passes static tenancy to the server
+  - it: passes the static tenants to the server
     template: templates/deployment.yaml
     set:
       oauth.enabled: true
@@ -187,8 +201,6 @@ tests:
       oauth.authorizationServer.openIDProvider.client.secretKeyRef.name: credentials
       app.tenancy.mode: static
       app.tenancy.static.tenants: prod-eu
-      app.tenancy.static.groups:
-        team-ops: [prod-eu]
     asserts:
       - contains:
           path: spec.template.spec.containers[0].args
@@ -196,6 +208,19 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].args
           content: --static-tenants=prod-eu
+
+  - it: passes the static group map to the server
+    template: templates/deployment.yaml
+    set:
+      oauth.enabled: true
+      oauth.authorizationServer.issuer: https://mcp-prometheus.example.com
+      oauth.authorizationServer.openIDProvider.issuer: https://dex.example.com
+      oauth.authorizationServer.openIDProvider.client.id: mcp-prometheus
+      oauth.authorizationServer.openIDProvider.client.secretKeyRef.name: credentials
+      app.tenancy.mode: static
+      app.tenancy.static.groups:
+        team-ops: [prod-eu]
+    asserts:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: TENANCY_STATIC_GROUP_MAP, value: '{"team-ops":["prod-eu"]}'}

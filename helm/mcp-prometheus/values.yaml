@@ -52,9 +52,8 @@ resources:  # @schema hidden: true
     cpu: 100m
     memory: 128Mi
 
-# The probes default to /healthz and /readyz on the metrics port, the only
-# port that serves them (observability.metrics.port); with metrics off, to a
-# TCP check of the http port. Values set here are merged over that default.
+# The probes default to /healthz and /readyz on the http port. Values set here
+# are merged over that default.
 livenessProbe: {}  # @schema hidden: true
 readinessProbe: {}  # @schema hidden: true
 startupProbe: {}  # @schema hidden: true
@@ -65,9 +64,8 @@ autoscaling:  # @schema hidden: true
   maxReplicas: 100
   targetCPUUtilizationPercentage: 80
 
-# The server's metrics, health and readiness endpoints, and its
-# ServiceMonitor (the library's observability.*). metrics.port, the port of
-# the server's --metrics-addr, defaults to 9091 here.
+# The server's metrics endpoint with its ServiceMonitor, and the OTLP export of
+# its traces (the library's observability.*). metrics.port defaults to 9091 here.
 observability: {}  # @schema hidden: true
 
 # The library's OAuth values (oauth.* in its schema): the server's own
@@ -78,9 +76,9 @@ observability: {}  # @schema hidden: true
 oauth: {}  # @schema hidden: true
 
 # The HTTPRoute of the server's public hostname (the library's httpRoute.*).
-# Its rule sets the Gateway API request timeout to 0s, which disables it: the
-# MCP streams outlive any fixed timeout, and Envoy Gateway's default of 15s
-# ends them. A rules list set here replaces this one, timeouts included.
+# Its rule's Gateway API request timeout stays above the 2 minutes the server
+# gives a tool call; Envoy Gateway's default of 15s would end long queries.
+# A rules list set here replaces this one, timeouts included.
 httpRoute:  # @schema hidden: true
   rules:
     - matches:
@@ -88,7 +86,7 @@ httpRoute:  # @schema hidden: true
             type: PathPrefix
             value: /
       timeouts:
-        request: "0s"
+        request: "150s"
 
 # The CiliumNetworkPolicy (the library's ciliumNetworkPolicy.*). The chart
 # writes the rules mcp-prometheus needs; ingress and egress add further rules
@@ -121,7 +119,8 @@ monitoring:  # @schema deprecated: true
 app:
   # Server configuration
   server:
-    # Transport type: stdio, sse, or streamable-http
+    # Transport type: streamable-http, stdio, or sse (deprecated, removed in the
+    # next release)
     transport: "streamable-http"
     # HTTP server address (for sse and streamable-http transports)
     httpAddr: ":8080"
@@ -154,6 +153,11 @@ app:
     # dexClientSecret and encryptionKey are ignored.
     existingSecret: ""
 
+    # Revision mark of existingSecret, which the chart cannot read: the pod
+    # template's checksum/oauth-secret annotation, so that a change rolls the
+    # server. Use podAnnotations instead.
+    existingSecretChecksum: ""
+
     # Dex client secret, in the chart-rendered Secret <fullname>-oauth under
     # OAUTH_DEX_CLIENT_SECRET.
     dexClientSecret: ""
@@ -166,6 +170,9 @@ app:
     # -- Deprecated, no effect: the configured issuer host may resolve to a
     # private address without it.
     allowPrivateIPJWKS: false  # @schema deprecated: true
+
+    # -- Deprecated, no effect.
+    allowPrivateURLs: false  # @schema deprecated: true
 
     # Secret with the PEM CA certificate of Dex's TLS endpoints, added to the
     # system trust store. Leave name empty for the system trust store alone.
@@ -185,7 +192,7 @@ app:
         secretKeyPassword: "valkey-password"
         tlsEnabled: false
         # Prefix of the stored keys
-        # (oauth.authorizationServer.storage.valkey.keyPrefix). Changing it
+        # (oauth.storage.valkey.keyPrefix). Changing it
         # drops the stored sessions.
         keyPrefix: "mcp-prometheus:"
 
@@ -208,11 +215,12 @@ app:
 
     static:
       # Comma-separated Mimir tenant IDs returned for all authenticated users.
-      # Used when mode is "static" and groups is empty.
+      # Used when mode is "static". Set either tenants or groups: the server
+      # refuses to start with both.
       tenants: ""
 
       # Map of Dex group name → list of Mimir tenant IDs.
-      # When non-empty, takes precedence over tenants and resolves per-user.
+      # Each person gets the tenants of their groups.
       # Example:
       #   groups:
       #     team-ops:

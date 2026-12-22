@@ -46,21 +46,20 @@ func callThroughChain(t *testing.T, bearer string) (int, string) {
 	t.Helper()
 	settings, err := oauth.SettingsFromEnv(slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
-	h, cleanup, err := oauth.NewHandler(t.Context(), settings, oauthProtectedPaths("streamable-http", "/mcp"), slog.New(slog.DiscardHandler))
+	h, cleanup, err := oauth.NewHandler(t.Context(), settings, oauthProtectedPaths(transportStreamableHTTP, mcpPath), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
 
 	var caller string
 	mux := http.NewServeMux()
-	registerOAuthRoutes(mux, h, "/mcp", map[string]http.Handler{
-		"/mcp": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if info, ok := handler.UserInfoFromContext(r.Context()); ok {
-				caller = info.Email
-			}
-			w.WriteHeader(http.StatusNoContent)
-		}),
-	})
-	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	mux.Handle(mcpPath, h.ValidateToken(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if info, ok := handler.UserInfoFromContext(r.Context()); ok {
+			caller = info.Email
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	h.RegisterOAuthRoutes(mux, handler.OAuthRoutesOptions{MCPPath: mcpPath, IncludeMetadata: true})
+	req := httptest.NewRequest(http.MethodPost, mcpPath, nil)
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}

@@ -80,11 +80,7 @@
 
 6. Health Monitoring:
    {{- if ne .Values.app.server.transport "stdio" }}
-   {{- if .Values.observability.metrics.enabled }}
-   The probes call /healthz (liveness, startup) and /readyz (readiness) on the metrics port.
-   {{- else }}
-   The probes check that the http port accepts connections.
-   {{- end }}
+   The probes call /healthz (liveness, startup) and /readyz (readiness) on the http port.
 
    Monitor application health using:
    - Pod status: kubectl get pods -n {{ .Release.Namespace }}

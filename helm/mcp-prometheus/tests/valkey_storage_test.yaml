@@ -24,10 +24,10 @@ tests:
 
   - it: selects the Valkey store without TLS
     set:
-      oauth.authorizationServer.storage.type: valkey
-      oauth.authorizationServer.storage.valkey.address: mcp-prometheus-valkey.mcp-prometheus.svc:6379
-      oauth.authorizationServer.storage.valkey.password.secretKeyRef.name: mcp-prometheus-valkey-auth
-      oauth.authorizationServer.storage.valkey.password.secretKeyRef.key: default
+      oauth.storage.type: valkey
+      oauth.storage.valkey.address: mcp-prometheus-valkey.mcp-prometheus.svc:6379
+      oauth.storage.valkey.password.secretKeyRef.name: mcp-prometheus-valkey-auth
+      oauth.storage.valkey.password.secretKeyRef.key: default
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
@@ -55,7 +55,7 @@ tests:
 
   - it: requires the Valkey address
     set:
-      oauth.authorizationServer.storage.type: valkey
+      oauth.storage.type: valkey
     asserts:
       - failedTemplate:
-          errorMessage: oauth.authorizationServer.storage.valkey.address is required with storage type valkey
+          errorMessage: oauth.storage.valkey.address is required with storage type valkey

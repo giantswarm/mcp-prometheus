@@ -68,7 +68,7 @@ redirectURL: [OAUTH_DEX_REDIRECT_URL, OAUTH_REDIRECT_URL, DEX_REDIRECT_URL]
 
 {{/*
 The values the chart renders with, as the library reads them, resolved once
-per render into .Values: oauth, observability, the probes, httpRoute and
+per render into .Values: oauth, observability, httpRoute and
 ciliumNetworkPolicy, each set key over the value derived from the deprecated
 keys over mcp-prometheus's defaults. The server's own env is kept under
 .Values.__mcpPrometheus.env, and the deprecated app.env names read into oauth
@@ -101,7 +101,7 @@ these calls this first.
 {{- /* oauth: mcp-prometheus's defaults, then the deprecated app.oauth, then oauth. */ -}}
 {{- $defaults := dict
   "enabled" false
-  "authorizationServer" (dict "storage" (dict "valkey" (dict "tls" false)))
+  "storage" (dict "valkey" (dict "tls" false))
 -}}
 {{- $openIDProvider := dict "type" "dex" "client" dict -}}
 {{- with $fromEnv.dexIssuer }}{{ $_ := set $openIDProvider "issuer" . }}{{ end -}}
@@ -122,12 +122,13 @@ these calls this first.
 {{- with $deprecated.storage.valkey.existingSecret -}}
 {{- $_ := set $valkey "password" (dict "secretKeyRef" (dict "name" . "key" ($deprecated.storage.valkey.secretKeyPassword | default "valkey-password"))) -}}
 {{- end -}}
-{{- $authorizationServer := dict
-  "openIDProvider" $openIDProvider
+{{- $authorizationServer := dict "openIDProvider" $openIDProvider -}}
+{{- with $fromEnv.issuer }}{{ $_ := set $authorizationServer "issuer" . }}{{ end -}}
+{{- $fromDeprecated := dict
+  "enabled" $deprecated.enabled
+  "authorizationServer" $authorizationServer
   "storage" (dict "type" $deprecated.storage.type "valkey" $valkey)
 -}}
-{{- with $fromEnv.issuer }}{{ $_ := set $authorizationServer "issuer" . }}{{ end -}}
-{{- $fromDeprecated := dict "enabled" $deprecated.enabled "authorizationServer" $authorizationServer -}}
 {{- with $encryptionKey }}{{ $_ := set $fromDeprecated "encryptionKey" . }}{{ end -}}
 {{- $set := deepCopy (.Values.oauth | default dict) -}}
 {{- $oauth := mergeOverwrite $defaults $fromDeprecated (deepCopy $set) -}}
@@ -172,7 +173,7 @@ these calls this first.
 {{- end -}}
 {{- end -}}
 
-{{- /* observability.metrics: monitoring over the port of mcp-prometheus's --metrics-addr, then observability. */ -}}
+{{- /* observability.metrics: monitoring over port 9091, then observability. */ -}}
 {{- $monitor := $.Values.monitoring.serviceMonitor -}}
 {{- $deprecatedMonitor := dict "enabled" $monitor.enabled "labels" ($monitor.labels | default dict) -}}
 {{- $metrics := dict "enabled" $.Values.monitoring.enabled "port" 9091 "serviceMonitor" $deprecatedMonitor -}}
@@ -180,23 +181,6 @@ these calls this first.
 {{- $_ = set $observability "metrics" (mergeOverwrite $metrics (dig "metrics" dict $observability)) -}}
 {{- $_ = set .Values "observability" $observability -}}
 {{- $metrics = include "helm-mcp-lib.metrics.values" . | fromJson -}}
-
-{{- /* Probes: /healthz and /readyz are served on the metrics port only. */ -}}
-{{- $probes := dict
-  "livenessProbe" (dict "httpGet" (dict "path" "/healthz" "port" "metrics"))
-  "readinessProbe" (dict "httpGet" (dict "path" "/readyz" "port" "metrics"))
-  "startupProbe" (dict "httpGet" (dict "path" "/healthz" "port" "metrics"))
--}}
-{{- range $name, $probe := $probes -}}
-{{- if not $metrics.enabled -}}
-{{- $probe = dict "tcpSocket" (dict "port" "http") -}}
-{{- end -}}
-{{- $set := get $.Values $name | default dict -}}
-{{- if or (hasKey $set "httpGet") (hasKey $set "exec") (hasKey $set "tcpSocket") (hasKey $set "grpc") -}}
-{{- $probe = dict -}}
-{{- end -}}
-{{- $_ := set $.Values $name (mergeOverwrite $probe (deepCopy $set)) -}}
-{{- end -}}
 
 {{- /* httpRoute: gatewayAPI.enabled, parentRefs and hostnames, then httpRoute. */ -}}
 {{- $deprecatedRoute := $.Values.gatewayAPI.httpRoute -}}
@@ -217,7 +201,6 @@ these calls this first.
 {{- if $metrics.enabled -}}
 {{- $metricsPort := list (dict "ports" (list (dict "port" "metrics" "protocol" "TCP"))) -}}
 {{- $ingress = append $ingress (dict "fromEndpoints" (list (dict "matchLabels" (dict "io.kubernetes.pod.namespace" "kube-system" "app.kubernetes.io/instance" "alloy-metrics"))) "toPorts" $metricsPort) -}}
-{{- $ingress = append $ingress (dict "fromEntities" (list "host") "toPorts" $metricsPort) -}}
 {{- end -}}
 {{- $egress := list (dict "toEntities" (list "cluster")) -}}
 {{- if $oauth.enabled -}}

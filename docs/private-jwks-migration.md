@@ -18,4 +18,4 @@ entry. Loopback and link-local addresses stay refused.
 no effect. Startup logs a deprecation warning naming the variable. Invalid boolean values
 fail startup.
 
-The chart refuses `app.oauth.allowPrivateURLs` from v0.17.0. Remove it before upgrading.
+v0.17.0 is the last chart release that accepts `app.oauth.allowPrivateURLs`. Remove it.

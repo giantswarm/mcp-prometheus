@@ -23,7 +23,7 @@ Kubernetes: `>=1.25.0-0`
 
 | Repository | Name | Version |
 |------------|------|---------|
-| oci://gsoci.azurecr.io/charts/giantswarm | helm-mcp-lib | 0.10.0 |
+| oci://gsoci.azurecr.io/charts/giantswarm | helm-mcp-lib | 0.14.2 |
 
 ## Rolling on credential rotation
 
@@ -81,7 +81,7 @@ again, so a rotated credential reaches it only with a new pod:
 | oauth | object | `{}` |  |
 | httpRoute.rules[0].matches[0].path.type | string | `"PathPrefix"` |  |
 | httpRoute.rules[0].matches[0].path.value | string | `"/"` |  |
-| httpRoute.rules[0].timeouts.request | string | `"0s"` |  |
+| httpRoute.rules[0].timeouts.request | string | `"150s"` |  |
 | ciliumNetworkPolicy.enabled | bool | `true` |  |
 | ciliumNetworkPolicy.ingress | list | `[]` |  |
 | ciliumNetworkPolicy.egress | list | `[]` |  |
@@ -95,8 +95,9 @@ again, so a rotated credential reaches it only with a new pod:
 | app.server.messageEndpoint | string | `"/message"` |  |
 | app.server.httpEndpoint | string | `"/mcp"` |  |
 | app.server.debug | bool | `false` |  |
-| app.oauth | object | `{"allowPrivateIPJWKS":false,"dexCASecret":{"key":"ca.crt","name":""},"dexClientSecret":"","enabled":false,"encryptionKey":"","existingSecret":"","provider":"dex","redirectURL":"","storage":{"type":"memory","valkey":{"existingSecret":"","keyPrefix":"mcp-prometheus:","secretKeyPassword":"valkey-password","tlsEnabled":false,"url":""}},"trustedAudiences":[]}` | Deprecated: use oauth (the library's values). Each key here is read only where the oauth key it maps to is not set, and the whole block is removed in the next release (docs/chart-values-migration.md). |
+| app.oauth | object | `{"allowPrivateIPJWKS":false,"allowPrivateURLs":false,"dexCASecret":{"key":"ca.crt","name":""},"dexClientSecret":"","enabled":false,"encryptionKey":"","existingSecret":"","existingSecretChecksum":"","provider":"dex","redirectURL":"","storage":{"type":"memory","valkey":{"existingSecret":"","keyPrefix":"mcp-prometheus:","secretKeyPassword":"valkey-password","tlsEnabled":false,"url":""}},"trustedAudiences":[]}` | Deprecated: use oauth (the library's values). Each key here is read only where the oauth key it maps to is not set, and the whole block is removed in the next release (docs/chart-values-migration.md). |
 | app.oauth.allowPrivateIPJWKS | bool | `false` | Deprecated, no effect: the configured issuer host may resolve to a private address without it. |
+| app.oauth.allowPrivateURLs | bool | `false` | Deprecated, no effect. |
 | app.tenancy.mode | string | `"grafana-organization"` |  |
 | app.tenancy.static.tenants | string | `""` |  |
 | app.tenancy.static.groups | object | `{}` |  |

@@ -4,7 +4,6 @@ and the server's own env (mcp-prometheus.resolveValues).
 */ -}}
 {{- include "mcp-prometheus.resolveValues" . -}}
 {{- $server := .Values.app.server -}}
-{{- $metrics := include "helm-mcp-lib.metrics.values" . | fromJson -}}
 {{- $args := list
   "serve"
   (printf "--transport=%s" $server.transport)
@@ -14,7 +13,6 @@ and the server's own env (mcp-prometheus.resolveValues).
   (printf "--http-endpoint=%s" $server.httpEndpoint)
 -}}
 {{- if $server.debug }}{{ $args = append $args "--debug" }}{{ end -}}
-{{- $args = append $args (printf "--metrics-addr=%s" (ternary (printf ":%d" (int $metrics.port)) "" $metrics.enabled)) -}}
 {{- if .Values.oauth.enabled -}}
 {{- $args = append $args "--enable-oauth" -}}
 {{- $args = append $args (printf "--tenancy-mode=%s" (include "mcp-prometheus.tenancyMode" .)) -}}
@@ -23,5 +21,7 @@ and the server's own env (mcp-prometheus.resolveValues).
 {{- $podAnnotations := dict -}}
 {{- if eq (include "mcp-prometheus.rendersOAuthSecret" .) "true" -}}
 {{- $_ := set $podAnnotations "checksum/oauth-secret" (include "mcp-prometheus.oauthSecretData" . | sha256sum) -}}
+{{- else if and .Values.app.oauth.enabled .Values.app.oauth.existingSecretChecksum -}}
+{{- $_ := set $podAnnotations "checksum/oauth-secret" .Values.app.oauth.existingSecretChecksum -}}
 {{- end -}}
 {{ include "helm-mcp-lib.deployment" (dict "ctx" . "args" $args "env" .Values.__mcpPrometheus.env "podAnnotations" $podAnnotations) }}

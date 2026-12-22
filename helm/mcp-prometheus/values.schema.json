@@ -2387,7 +2387,7 @@
         "autoscaling.schema.json": {
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "type": "object",
-            "description": "The server's HorizontalPodAutoscaler (autoscaling/v2), as in helm create. More than one replica needs shared storage for mcp-oauth's state (oauth.authorizationServer.storage). helm-mcp-lib fills in every key left out.",
+            "description": "The server's HorizontalPodAutoscaler (autoscaling/v2), as in helm create. More than one replica needs shared storage for mcp-oauth's state (oauth.storage). helm-mcp-lib fills in every key left out.",
             "additionalProperties": false,
             "properties": {
                 "behavior": {
@@ -2453,7 +2453,7 @@
                 },
                 "ingress": {
                     "type": "array",
-                    "description": "The ingress rules, each a CiliumNetworkPolicy ingress rule, written as given after the kubelet's probes (the host entity on the port named http), which the library always admits. The default admits muster and agentgateway in the release namespace on the container port named http, and alloy-metrics in kube-system on the port named metrics. A list replaces the default. Cilium's CRD validates the rules when the policy is applied.",
+                    "description": "The ingress rules, each a CiliumNetworkPolicy ingress rule, written as given after the kubelet's probes (the host entity on the port named http), which the library always admits. In the release namespace, the default admits muster and agentgateway on http when the port is shared. With service.mcpPort set, it admits muster on mcp and agentgateway on the ports selected by the enabled library HTTPRoute. It also admits alloy-metrics in kube-system on metrics. A list replaces the default. Cilium's CRD validates the rules when the policy is applied.",
                     "items": {
                         "type": "object",
                         "additionalProperties": true
@@ -2909,11 +2909,17 @@
                 },
                 "rules": {
                     "type": "array",
-                    "description": "The route's rules, as in helm create: each rule's matches, filters and timeouts are Gateway API HTTPRouteMatch, HTTPRouteFilter and HTTPRouteTimeouts objects; the library adds the backendRef to the Service's http port.",
+                    "description": "The route's rules. Each rule's matches, filters and timeouts are Gateway API HTTPRouteMatch, HTTPRouteFilter and HTTPRouteTimeouts objects. The library adds a backendRef to its Service at the rule's backendPort or service.port.",
                     "items": {
                         "type": "object",
                         "additionalProperties": false,
                         "properties": {
+                            "backendPort": {
+                                "type": "integer",
+                                "description": "The Service port number to write to backendRefs[].port. Must match service.port or a configured service.mcpPort. If omitted, uses service.port.",
+                                "maximum": 65535,
+                                "minimum": 1
+                            },
                             "filters": {
                                 "type": "array",
                                 "items": {
@@ -3160,7 +3166,7 @@
         "musterMCPServer.schema.json": {
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "type": "object",
-            "description": "The server's muster MCPServer. Every field but enabled, name, displayName and labels is the MCPServer spec field of the same name (muster.giantswarm.io/v1alpha1); type and url are the library's. helm-mcp-lib fills in every key left out.",
+            "description": "The server's muster MCPServer. Every field but enabled, name, namespace, displayName and labels is the MCPServer spec field of the same name (muster.giantswarm.io/v1alpha1); type and url are the library's. helm-mcp-lib fills in every key left out.",
             "additionalProperties": false,
             "properties": {
                 "description": {
@@ -3557,6 +3563,11 @@
                     "description": "The MCPServer's name, and its muster.giantswarm.io/type label; empty means the chart's name.",
                     "default": ""
                 },
+                "namespace": {
+                    "type": "string",
+                    "description": "The MCPServer's namespace. Empty uses the release namespace. The URL always points to the Service in the release namespace.",
+                    "default": ""
+                },
                 "progress": {
                     "type": "object",
                     "description": "Progress configures how progress the server reports on a tool call affects that call's budget. Unset, progress keeps a tool call going for up to 3600 seconds.",
@@ -3628,7 +3639,7 @@
                 },
                 "ingress": {
                     "type": "array",
-                    "description": "The ingress rules, each a NetworkPolicyIngressRule, written as given; an empty list admits no one. The default admits muster and agentgateway in the release namespace on the container port named http, and alloy-metrics in kube-system on the port named metrics. A list replaces the default.",
+                    "description": "The ingress rules, each a NetworkPolicyIngressRule, written as given. A list replaces the default, and an empty list contributes no rules. In the release namespace, the default admits muster and agentgateway on http when the port is shared. With service.mcpPort set, it admits muster on mcp and agentgateway on the ports selected by the enabled library HTTPRoute. It also admits alloy-metrics in kube-system on metrics.",
                     "items": {
                         "$ref": "#/$defs/networkpolicyingressrule-networking-v1.json"
                     },
@@ -4095,63 +4106,8 @@
                             "default": []
                         },
                         "storage": {
-                            "type": "object",
-                            "description": "Where sessions and tokens are stored.",
-                            "additionalProperties": false,
-                            "properties": {
-                                "type": {
-                                    "type": "string",
-                                    "description": "memory or valkey (OAUTH_STORAGE_BACKEND). memory is per pod and lost on restart, so it needs one replica.",
-                                    "enum": [
-                                        "memory",
-                                        "valkey"
-                                    ],
-                                    "default": "memory"
-                                },
-                                "valkey": {
-                                    "type": "object",
-                                    "description": "The Valkey server, with type valkey.",
-                                    "additionalProperties": false,
-                                    "properties": {
-                                        "address": {
-                                            "type": "string",
-                                            "description": "host:port (OAUTH_VALKEY_ADDR); required with type valkey.",
-                                            "default": ""
-                                        },
-                                        "keyPrefix": {
-                                            "type": "string",
-                                            "description": "Literal prefix for mcp-oauth storage keys (OAUTH_VALKEY_KEY_PREFIX). Empty omits the variable. mcp-oauth defaults to mcp:.",
-                                            "default": "",
-                                            "pattern": "^[^*?\\[\\]\\\\]*$"
-                                        },
-                                        "password": {
-                                            "type": "object",
-                                            "description": "The Valkey password.",
-                                            "additionalProperties": false,
-                                            "properties": {
-                                                "secretKeyRef": {
-                                                    "$ref": "#/$defs/oauth.schema.json/$defs/keyRef",
-                                                    "description": "Secret key with the password (OAUTH_VALKEY_PASSWORD_FILE). Empty name sets none.",
-                                                    "default": {
-                                                        "key": "password",
-                                                        "name": ""
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        "tls": {
-                                            "type": "boolean",
-                                            "description": "Connect with TLS (OAUTH_VALKEY_TLS).",
-                                            "default": true
-                                        },
-                                        "username": {
-                                            "type": "string",
-                                            "description": "Valkey ACL username (OAUTH_VALKEY_USERNAME). Empty omits the variable. mcp-oauth uses Valkey's default user when no username is supplied.",
-                                            "default": ""
-                                        }
-                                    }
-                                }
-                            }
+                            "$ref": "#/$defs/oauth.schema.json/properties/storage",
+                            "description": "Deprecated: set oauth.storage. Read when oauth.storage is not set."
                         }
                     }
                 },
@@ -4213,6 +4169,65 @@
                                 "$ref": "#/$defs/oauth.schema.json/$defs/trustedIssuer"
                             },
                             "default": []
+                        }
+                    }
+                },
+                "storage": {
+                    "type": "object",
+                    "description": "Where the server's OAuth state is stored: the tokens and sessions it issues when its authorization server runs, and the third-party grants it holds and their connect flows either way.",
+                    "additionalProperties": false,
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "description": "memory or valkey (OAUTH_STORAGE_BACKEND). memory is per pod and lost on restart, so it needs one replica and loses the people's grants on every restart.",
+                            "enum": [
+                                "memory",
+                                "valkey"
+                            ],
+                            "default": "memory"
+                        },
+                        "valkey": {
+                            "type": "object",
+                            "description": "The Valkey server, with type valkey.",
+                            "additionalProperties": false,
+                            "properties": {
+                                "address": {
+                                    "type": "string",
+                                    "description": "host:port (OAUTH_VALKEY_ADDR); required with type valkey.",
+                                    "default": ""
+                                },
+                                "keyPrefix": {
+                                    "type": "string",
+                                    "description": "Literal prefix for mcp-oauth storage keys (OAUTH_VALKEY_KEY_PREFIX). Empty omits the variable. mcp-oauth defaults to mcp:.",
+                                    "default": "",
+                                    "pattern": "^[^*?\\[\\]\\\\]*$"
+                                },
+                                "password": {
+                                    "type": "object",
+                                    "description": "The Valkey password.",
+                                    "additionalProperties": false,
+                                    "properties": {
+                                        "secretKeyRef": {
+                                            "$ref": "#/$defs/oauth.schema.json/$defs/keyRef",
+                                            "description": "Secret key with the password (OAUTH_VALKEY_PASSWORD_FILE). Empty name sets none.",
+                                            "default": {
+                                                "key": "password",
+                                                "name": ""
+                                            }
+                                        }
+                                    }
+                                },
+                                "tls": {
+                                    "type": "boolean",
+                                    "description": "Connect with TLS (OAUTH_VALKEY_TLS).",
+                                    "default": true
+                                },
+                                "username": {
+                                    "type": "string",
+                                    "description": "Valkey ACL username (OAUTH_VALKEY_USERNAME). Empty omits the variable. mcp-oauth uses Valkey's default user when no username is supplied.",
+                                    "default": ""
+                                }
+                            }
                         }
                     }
                 }
@@ -4534,7 +4549,7 @@
         "replicaCount.schema.json": {
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "type": "integer",
-            "description": "The Deployment's replicas, while autoscaling is off. More than one needs shared storage for mcp-oauth's state (oauth.authorizationServer.storage).",
+            "description": "The Deployment's replicas, while autoscaling is off. More than one needs shared storage for mcp-oauth's state (oauth.storage).",
             "default": 1,
             "minimum": 0
         },
@@ -4713,7 +4728,7 @@
                 },
                 "extraPorts": {
                     "type": "array",
-                    "description": "More Service ports after http and metrics, each a Kubernetes ServicePort.",
+                    "description": "More Service ports after the library's http, mcp and metrics ports, each a Kubernetes ServicePort.",
                     "items": {
                         "type": "object",
                         "required": [
@@ -4763,9 +4778,15 @@
                     },
                     "default": []
                 },
+                "mcpPort": {
+                    "type": "integer",
+                    "description": "Optional dedicated MCP port for the Service and server container, both named mcp. When omitted, MCP is served on the http port.",
+                    "maximum": 65535,
+                    "minimum": 1
+                },
                 "port": {
                     "type": "integer",
-                    "description": "The Service port of the http port, the server's MCP endpoint; the container port must be named http.",
+                    "description": "The Service and server container port named http. This is the MCP endpoint unless service.mcpPort is set.",
                     "default": 8080,
                     "maximum": 65535,
                     "minimum": 1
@@ -5554,6 +5575,11 @@
                             "description": "Deprecated, no effect: the configured issuer host may resolve to a private address without it.",
                             "deprecated": true
                         },
+                        "allowPrivateURLs": {
+                            "type": "boolean",
+                            "description": "Deprecated, no effect.",
+                            "deprecated": true
+                        },
                         "dexCASecret": {
                             "type": "object",
                             "additionalProperties": false,
@@ -5576,6 +5602,9 @@
                             "type": "string"
                         },
                         "existingSecret": {
+                            "type": "string"
+                        },
+                        "existingSecretChecksum": {
                             "type": "string"
                         },
                         "provider": {

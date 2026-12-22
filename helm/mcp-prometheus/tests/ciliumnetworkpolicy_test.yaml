@@ -59,7 +59,7 @@ tests:
             fromEntities: [host]
             toPorts:
               - ports:
-                  - {port: metrics, protocol: TCP}
+                  - {port: http, protocol: TCP}
 
   - it: leaves the metrics port closed while metrics are off
     set:
