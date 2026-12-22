@@ -2,10 +2,8 @@ package tenancy
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -22,8 +20,16 @@ const (
 	grafanaOrgVersion  = "v1alpha2"
 	grafanaOrgResource = "grafanaorganizations"
 
-	// cacheTTL is how long resolved tenant lists are cached per group set.
+	// cacheTTL is how long the listed GrafanaOrganizations are served without
+	// listing them again.
 	cacheTTL = 60 * time.Second
+
+	// maxStaleness is how long the last list still grants access while the
+	// Kubernetes API fails. Past it every request is refused.
+	maxStaleness = 5 * time.Minute
+
+	// listTimeout bounds one list, which every waiting request shares.
+	listTimeout = 10 * time.Second
 )
 
 // The types a GrafanaOrganization tenant carries (spec.tenants[*].types).
@@ -59,19 +65,21 @@ func (t Tenant) HasType(typ string) bool {
 	return slices.Contains(t.Types, typ)
 }
 
-// cacheEntry holds a cached tenant resolution result.
-type cacheEntry struct {
-	tenants  []Tenant
-	cachedAt time.Time
+// organization is the part of a GrafanaOrganization that grants tenants.
+type organization struct {
+	groups  map[string]struct{}
+	tenants []Tenant
 }
 
 // Resolver resolves Mimir tenant IDs for a user based on their group memberships
 // and the GrafanaOrganization CRDs present in the cluster.
 type Resolver struct {
 	client dynamic.Interface
-	mu     sync.Mutex
-	cache  map[string]cacheEntry
 	group  singleflight.Group
+
+	mu            sync.Mutex
+	organizations []organization
+	listedAt      time.Time
 }
 
 // NewInClusterResolver creates a Resolver using in-cluster service account credentials.
@@ -85,37 +93,30 @@ func NewInClusterResolver() (*Resolver, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tenancy: create dynamic client: %w", err)
 	}
-	return &Resolver{
-		client: client,
-		cache:  make(map[string]cacheEntry),
-	}, nil
+	return NewResolver(client), nil
 }
 
 // NewResolver creates a Resolver from an existing dynamic client.
 // Useful for testing or when a client is already available.
 func NewResolver(client dynamic.Interface) *Resolver {
-	return &Resolver{
-		client: client,
-		cache:  make(map[string]cacheEntry),
-	}
+	return &Resolver{client: client}
 }
 
 // TenantsForGroups returns the names of every Mimir tenant accessible to a
 // user that belongs to the given Dex groups, whatever the tenant's types: the
 // set Mimir's querier federates.
 //
-// It lists all GrafanaOrganization CRDs, finds those whose spec.rbac fields
+// It finds the GrafanaOrganizations whose spec.rbac fields
 // contain at least one of the user's groups, and collects the spec.tenants[*].name
 // values from matching organisations.
 //
 // The result is deduplicated and sorted. An empty slice means the user has no
 // access to any tenant (caller should return 403).
 //
-// Results are cached for [cacheTTL]. Concurrent requests for the same group set
-// are coalesced via singleflight so the Kubernetes API is called at most once
-// per cache miss. If the Kubernetes API is unavailable and a (potentially stale)
-// cached entry exists, the stale entry is returned rather than failing every
-// in-flight tool call.
+// The GrafanaOrganizations are listed at most once per [cacheTTL], whatever the
+// groups, and concurrent requests share one list. While the Kubernetes API
+// fails, the last list is used until it is [maxStaleness] old; then the call
+// fails, so a revoked grant ends within that time.
 func (r *Resolver) TenantsForGroups(ctx context.Context, groups []string) ([]string, error) {
 	tenants, err := r.tenantsForGroups(ctx, groups)
 	if err != nil {
@@ -147,86 +148,27 @@ func names(tenants []Tenant, keep func(Tenant) bool) []string {
 	return out
 }
 
-// tenantsForGroups resolves the tenants of the groups through the cache and
-// the singleflight group (see [Resolver.TenantsForGroups]).
+// tenantsForGroups collects the tenants of every organization that grants one
+// of the groups, sorted by name. A tenant listed by several of them carries the
+// union of their types.
 func (r *Resolver) tenantsForGroups(ctx context.Context, groups []string) ([]Tenant, error) {
-	key := cacheKey(groups)
-
-	// Fast path: serve from cache while fresh.
-	r.mu.Lock()
-	if e, ok := r.cache[key]; ok && time.Since(e.cachedAt) < cacheTTL {
-		r.mu.Unlock()
-		return e.tenants, nil
-	}
-	r.mu.Unlock()
-
-	// Slow path: deduplicate concurrent misses for the same key.
-	type result struct{ tenants []Tenant }
-	v, err, _ := r.group.Do(key, func() (interface{}, error) {
-		tenants, err := r.resolve(ctx, groups)
-		if err != nil {
-			// K8s API unavailable — serve stale cache if available.
-			r.mu.Lock()
-			e, ok := r.cache[key]
-			r.mu.Unlock()
-			if ok {
-				return result{tenants: e.tenants}, nil
-			}
-			return nil, err
-		}
-		r.mu.Lock()
-		r.cache[key] = cacheEntry{tenants: tenants, cachedAt: time.Now()}
-		r.mu.Unlock()
-		return result{tenants: tenants}, nil
-	})
+	organizations, err := r.listed(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return v.(result).tenants, nil
-}
-
-// resolve fetches all GrafanaOrganization objects and matches them against
-// groups. A tenant listed by several matching organisations carries the union
-// of their types.
-func (r *Resolver) resolve(ctx context.Context, groups []string) ([]Tenant, error) {
-	list, err := r.client.Resource(grafanaOrgGVR).Namespace("").List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("tenancy: list grafanaorganizations: %w", err)
-	}
-
-	groupSet := make(map[string]struct{}, len(groups))
-	for _, g := range groups {
-		groupSet[g] = struct{}{}
-	}
 
 	byName := make(map[string]*Tenant)
-	for i := range list.Items {
-		spec, _ := list.Items[i].Object["spec"].(map[string]interface{})
-		if spec == nil {
+	for _, org := range organizations {
+		if !slices.ContainsFunc(groups, func(g string) bool { _, ok := org.groups[g]; return ok }) {
 			continue
 		}
-
-		if !matchesRBAC(spec["rbac"], groupSet) {
-			continue
-		}
-
-		// Collect spec.tenants[*].name with spec.tenants[*].types.
-		tenants, _ := spec["tenants"].([]interface{})
-		for _, raw := range tenants {
-			tm, ok := raw.(map[string]interface{})
+		for _, granted := range org.tenants {
+			t, ok := byName[granted.Name]
 			if !ok {
-				continue
+				t = &Tenant{Name: granted.Name}
+				byName[granted.Name] = t
 			}
-			name, _ := tm["name"].(string)
-			if name == "" {
-				continue
-			}
-			t, ok := byName[name]
-			if !ok {
-				t = &Tenant{Name: name}
-				byName[name] = t
-			}
-			for _, typ := range tenantTypes(tm["types"]) {
+			for _, typ := range granted.Types {
 				if !slices.Contains(t.Types, typ) {
 					t.Types = append(t.Types, typ)
 				}
@@ -240,6 +182,78 @@ func (r *Resolver) resolve(ctx context.Context, groups []string) ([]Tenant, erro
 	}
 	slices.SortFunc(result, func(a, b Tenant) int { return strings.Compare(a.Name, b.Name) })
 	return result, nil
+}
+
+// listed returns the organizations through the cache (see [Resolver.TenantsForGroups]).
+func (r *Resolver) listed(ctx context.Context) ([]organization, error) {
+	if organizations, ok := r.cached(cacheTTL); ok {
+		return organizations, nil
+	}
+	list := r.group.DoChan("", func() (any, error) {
+		// The list serves every waiting request, so one caller going away
+		// does not cancel it.
+		listCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), listTimeout)
+		defer cancel()
+		listedAt := time.Now()
+		organizations, err := r.list(listCtx)
+		if err != nil {
+			if stale, ok := r.cached(maxStaleness); ok {
+				return stale, nil
+			}
+			return nil, err
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.organizations, r.listedAt = organizations, listedAt
+		return organizations, nil
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case result := <-list:
+		if result.Err != nil {
+			return nil, result.Err
+		}
+		return result.Val.([]organization), nil
+	}
+}
+
+// cached returns the last list if it is younger than maxAge.
+func (r *Resolver) cached(maxAge time.Duration) ([]organization, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.listedAt.IsZero() || time.Since(r.listedAt) >= maxAge {
+		return nil, false
+	}
+	return r.organizations, true
+}
+
+// list reads every GrafanaOrganization from the Kubernetes API.
+func (r *Resolver) list(ctx context.Context) ([]organization, error) {
+	list, err := r.client.Resource(grafanaOrgGVR).Namespace("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("tenancy: list grafanaorganizations: %w", err)
+	}
+	organizations := make([]organization, 0, len(list.Items))
+	for i := range list.Items {
+		spec, _ := list.Items[i].Object["spec"].(map[string]interface{})
+		if spec == nil {
+			continue
+		}
+		org := organization{groups: rbacGroups(spec["rbac"])}
+		tenants, _ := spec["tenants"].([]interface{})
+		for _, raw := range tenants {
+			tenant, ok := raw.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if name, _ := tenant["name"].(string); name != "" {
+				org.tenants = append(org.tenants, Tenant{Name: name, Types: tenantTypes(tenant["types"])})
+			}
+		}
+		organizations = append(organizations, org)
+	}
+	return organizations, nil
 }
 
 // tenantTypes reads a tenant's spec.tenants[*].types. A tenant that lists
@@ -258,35 +272,19 @@ func tenantTypes(raw interface{}) []string {
 	return types
 }
 
-// matchesRBAC returns true when at least one group in groupSet appears in any of
-// the spec.rbac.{admins,editors,viewers} lists.
-func matchesRBAC(rbacRaw interface{}, groupSet map[string]struct{}) bool {
-	rbac, ok := rbacRaw.(map[string]interface{})
-	if !ok {
-		return false
-	}
+// rbacGroups is the set of groups in spec.rbac.{admins,editors,viewers}.
+func rbacGroups(rbacRaw interface{}) map[string]struct{} {
+	groups := make(map[string]struct{})
+	rbac, _ := rbacRaw.(map[string]interface{})
 	for _, field := range []string{"admins", "editors", "viewers"} {
-		if list, ok := rbac[field].([]interface{}); ok {
-			for _, g := range list {
-				if gs, ok := g.(string); ok {
-					if _, found := groupSet[gs]; found {
-						return true
-					}
-				}
+		list, _ := rbac[field].([]interface{})
+		for _, raw := range list {
+			if group, ok := raw.(string); ok {
+				groups[group] = struct{}{}
 			}
 		}
 	}
-	return false
-}
-
-// cacheKey creates a stable string key from a sorted, deduplicated list of groups.
-// json.Marshal on []string never returns an error; the blank identifier is safe.
-func cacheKey(groups []string) string {
-	cp := make([]string, len(groups))
-	copy(cp, groups)
-	sort.Strings(cp)
-	b, _ := json.Marshal(cp) //nolint:errcheck // []string marshal is infallible
-	return string(b)
+	return groups
 }
 
 // SelectOrgIDs selects the tenants a request addresses, one X-Scope-OrgID

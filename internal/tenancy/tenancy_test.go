@@ -2,14 +2,20 @@ package tenancy
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // helpers
@@ -71,31 +77,6 @@ func grafanaOrgTyped(name string, admins, editors, viewers []string, typed []Ten
 func newTestResolver(objs ...runtime.Object) *Resolver {
 	fakeClient := fake.NewSimpleDynamicClient(runtime.NewScheme(), objs...)
 	return NewResolver(fakeClient)
-}
-
-// --- cacheKey ---
-
-func TestCacheKeyStable(t *testing.T) {
-	k1 := cacheKey([]string{"b", "a", "c"})
-	k2 := cacheKey([]string{"a", "b", "c"})
-	if k1 != k2 {
-		t.Errorf("cacheKey should sort groups: got %q and %q", k1, k2)
-	}
-}
-
-func TestCacheKeyDistinct(t *testing.T) {
-	k1 := cacheKey([]string{"group-a"})
-	k2 := cacheKey([]string{"group-b"})
-	if k1 == k2 {
-		t.Errorf("different groups should produce different cache keys")
-	}
-}
-
-func TestCacheKeyEmpty(t *testing.T) {
-	k := cacheKey(nil)
-	if k == "" {
-		t.Errorf("cacheKey should not return empty string for nil input")
-	}
 }
 
 // --- SelectOrgID ---
@@ -403,22 +384,105 @@ func TestTenantsForGroupsDeduplication(t *testing.T) {
 	}
 }
 
-func TestTenantsForGroupsCaching(t *testing.T) {
-	org := grafanaOrg("my-org", []string{groupTeamOps}, nil, nil, []string{tenantProdEU})
-	r := newTestResolver(org)
+// listCounter makes the resolver's lists count, and fail while failing is set.
+type listCounter struct {
+	lists   atomic.Int32
+	failing atomic.Bool
+}
 
-	tenants1, err := r.TenantsForGroups(context.Background(), []string{groupTeamOps})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Second call should return cached result (same slice)
-	tenants2, err := r.TenantsForGroups(context.Background(), []string{groupTeamOps})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(tenants1) != len(tenants2) {
-		t.Errorf("cached result differs from original: %v vs %v", tenants1, tenants2)
-	}
+func (c *listCounter) resolver(objs ...runtime.Object) *Resolver {
+	client := fake.NewSimpleDynamicClient(runtime.NewScheme(), objs...)
+	client.PrependReactor("list", grafanaOrgResource, func(k8stesting.Action) (bool, runtime.Object, error) {
+		c.lists.Add(1)
+		if c.failing.Load() {
+			return true, nil, errors.New("api server unavailable")
+		}
+		return false, nil, nil
+	})
+	return NewResolver(client)
+}
+
+// Callers in different groups share one list per cacheTTL.
+func TestTenantsForGroupsListsOncePerTTL(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var counter listCounter
+		r := counter.resolver(
+			grafanaOrg("ops", []string{groupTeamOps}, nil, nil, []string{tenantProdEU}),
+			grafanaOrg("dev", []string{groupTeamDev}, nil, nil, []string{tenantStaging}),
+		)
+
+		for group, want := range map[string]string{groupTeamOps: tenantProdEU, groupTeamDev: tenantStaging} {
+			tenants, err := r.TenantsForGroups(t.Context(), []string{group})
+			require.NoError(t, err)
+			require.Equal(t, []string{want}, tenants)
+		}
+		require.EqualValues(t, 1, counter.lists.Load())
+
+		time.Sleep(cacheTTL)
+		_, err := r.TenantsForGroups(t.Context(), []string{groupTeamOps})
+		require.NoError(t, err)
+		require.EqualValues(t, 2, counter.lists.Load())
+	})
+}
+
+// While the Kubernetes API fails, the last list grants access up to
+// maxStaleness and nothing after it, until a list succeeds again.
+func TestTenantsForGroupsBoundsStaleness(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var counter listCounter
+		r := counter.resolver(grafanaOrg("ops", []string{groupTeamOps}, nil, nil, []string{tenantProdEU}))
+		_, err := r.TenantsForGroups(t.Context(), []string{groupTeamOps})
+		require.NoError(t, err)
+
+		counter.failing.Store(true)
+		time.Sleep(maxStaleness - time.Second)
+		tenants, err := r.TenantsForGroups(t.Context(), []string{groupTeamOps})
+		require.NoError(t, err)
+		require.Equal(t, []string{tenantProdEU}, tenants)
+
+		time.Sleep(time.Second)
+		_, err = r.TenantsForGroups(t.Context(), []string{groupTeamOps})
+		require.ErrorContains(t, err, "api server unavailable")
+
+		counter.failing.Store(false)
+		tenants, err = r.TenantsForGroups(t.Context(), []string{groupTeamOps})
+		require.NoError(t, err)
+		require.Equal(t, []string{tenantProdEU}, tenants)
+	})
+}
+
+// A caller that goes away does not cancel the list the others wait for.
+func TestTenantsForGroupsSurvivesACancelledCaller(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		client := fake.NewSimpleDynamicClient(runtime.NewScheme(),
+			grafanaOrg("ops", []string{groupTeamOps}, nil, nil, []string{tenantProdEU}))
+		client.PrependReactor("list", grafanaOrgResource, func(k8stesting.Action) (bool, runtime.Object, error) {
+			<-release
+			return false, nil, nil
+		})
+		r := NewResolver(client)
+
+		first, cancel := context.WithCancel(t.Context())
+		firstErr := make(chan error, 1)
+		go func() {
+			_, err := r.TenantsForGroups(first, []string{groupTeamOps})
+			firstErr <- err
+		}()
+		synctest.Wait()
+
+		second := make(chan []string, 1)
+		go func() {
+			tenants, _ := r.TenantsForGroups(t.Context(), []string{groupTeamOps})
+			second <- tenants
+		}()
+		synctest.Wait()
+
+		cancel()
+		require.ErrorIs(t, <-firstErr, context.Canceled)
+		close(release)
+		require.Equal(t, []string{tenantProdEU}, <-second)
+	})
 }
 
 func TestTenantsForGroupsEmptyOrg(t *testing.T) {
@@ -451,9 +515,6 @@ func TestNewResolver(t *testing.T) {
 	}
 	if r.client != fakeClient {
 		t.Error("NewResolver did not set client")
-	}
-	if r.cache == nil {
-		t.Error("NewResolver did not initialise cache")
 	}
 }
 
