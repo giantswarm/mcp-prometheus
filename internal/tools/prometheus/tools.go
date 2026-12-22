@@ -3,6 +3,7 @@ package prometheus
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -99,8 +100,9 @@ const (
 	// Mimir does not serve under its /prometheus prefix.
 	prometheusOnlyDetails = "Prometheus only."
 
-	// maxListedSeries and maxListedLabelValues cap the lines find_series and
-	// list_label_values print, however high limit is; the rest is counted.
+	// maxListedSeries and maxListedLabelValues are how many series and label
+	// values find_series and list_label_values print when no limit is given.
+	// An explicit limit replaces them; MaxResultLength still bounds the text.
 	maxListedSeries      = 50
 	maxListedLabelValues = 100
 
@@ -382,7 +384,7 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 		)...)...)
 
 	registerPrometheusTools(s, client, sc, middleware, "list_label_values", tooldescmcpgo.Describe("List the values of one label; the label __name__ lists the metric names.",
-		fmt.Sprintf("Lists at most %d values, even with a higher limit; narrow with matches. "+
+		fmt.Sprintf("Lists %d values unless limit says otherwise, and never more than the response cap; narrow with matches. "+
 			"For the full label sets of matching series use find_series.", maxListedLabelValues)),
 		discoveryAdvice, handleListLabelValues, withTimeFilteringParams(withLabelMatchingParams(
 			mcp.WithString("label", mcp.Required(), mcp.Description("Label name")),
@@ -390,7 +392,7 @@ func RegisterPrometheusTools(s *mcpserver.MCPServer, sc *server.ServerContext, m
 		)...)...)
 
 	registerPrometheusTools(s, client, sc, middleware, "find_series", tooldescmcpgo.Describe("Find time series by label matcher: the label sets of the matching series.",
-		fmt.Sprintf("Lists at most %d series, even with a higher limit; narrow with matches. "+
+		fmt.Sprintf("Lists %d series unless limit says otherwise, and never more than the response cap; narrow with matches. "+
 			"Returns labels, not samples: for values use execute_query.", maxListedSeries)),
 		discoveryAdvice, handleFindSeries, withTimeFilteringParams(
 			mcp.WithArray("matches", mcp.Required(), mcp.Description("Array of label matchers (e.g., ['{job=\"prometheus\"}', '{__name__=~\"http_.*\"}'])")),
@@ -1041,15 +1043,9 @@ func handleListLabelValues(ctx context.Context, request mcp.CallToolRequest, cli
 	if len(result.LabelValues) == 0 {
 		responseText = fmt.Sprintf("No values found for label '%s'", label)
 	} else {
-		responseText = fmt.Sprintf("Found %d values for label '%s':\n", len(result.LabelValues), label)
-		for i, value := range result.LabelValues {
-			responseText += fmt.Sprintf("%d. %s\n", i+1, value)
-			// Limit output for very long lists
-			if i >= maxListedLabelValues-1 {
-				responseText += fmt.Sprintf("... and %d more values\n", len(result.LabelValues)-maxListedLabelValues)
-				break
-			}
-		}
+		responseText = fmt.Sprintf("Found %d values for label '%s':\n", len(result.LabelValues), label) +
+			listCapped(len(result.LabelValues), listLimit(options.Limit, maxListedLabelValues), "values",
+				func(i int) string { return fmt.Sprintf("%d. %s\n", i+1, result.LabelValues[i]) })
 	}
 
 	if len(result.Warnings) > 0 {
@@ -1068,6 +1064,35 @@ func handleListLabelValues(ctx context.Context, request mcp.CallToolRequest, cli
 			},
 		},
 	}, nil
+}
+
+// listLimit is how many entries to print: the caller's limit when it is a
+// positive number, else the default.
+func listLimit(limit string, def int) int {
+	if n, err := strconv.Atoi(limit); err == nil && n > 0 {
+		return n
+	}
+	return def
+}
+
+// listCapped prints up to maxLines numbered lines of total, stopping early when the
+// text would pass MaxResultLength, and ends with a "... and N more <unit>" note
+// when it left entries out.
+func listCapped(total, maxLines int, unit string, line func(i int) string) string {
+	var b strings.Builder
+	shown := 0
+	for ; shown < total && shown < maxLines; shown++ {
+		l := line(shown)
+		// Leave room for the note and the lines after the list.
+		if b.Len()+len(l) > MaxResultLength-1000 {
+			break
+		}
+		b.WriteString(l)
+	}
+	if shown < total {
+		fmt.Fprintf(&b, "... and %d more %s\n", total-shown, unit)
+	}
+	return b.String()
 }
 
 // handleFindSeries handles the find_series tool
@@ -1112,15 +1137,9 @@ func handleFindSeries(ctx context.Context, request mcp.CallToolRequest, client *
 	if len(result.Series) == 0 {
 		responseText = "No series found matching the given criteria"
 	} else {
-		responseText = fmt.Sprintf("Found %d series:\n", len(result.Series))
-		for i, series := range result.Series {
-			responseText += fmt.Sprintf("%d. %+v\n", i+1, series)
-			// Limit output for very long lists
-			if i >= maxListedSeries-1 {
-				responseText += fmt.Sprintf("... and %d more series\n", len(result.Series)-maxListedSeries)
-				break
-			}
-		}
+		responseText = fmt.Sprintf("Found %d series:\n", len(result.Series)) +
+			listCapped(len(result.Series), listLimit(options.Limit, maxListedSeries), "series",
+				func(i int) string { return fmt.Sprintf("%d. %+v\n", i+1, result.Series[i]) })
 	}
 
 	if len(result.Warnings) > 0 {
