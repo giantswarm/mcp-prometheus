@@ -31,10 +31,18 @@ application.giantswarm.io/team: {{ index .Chart.Annotations "io.giantswarm.appli
 {{- end }}
 
 {{/*
-Effective tenancy mode (app.tenancy.mode), defaulting to grafana-organization.
+Effective tenancy, as JSON: tenancy over the deprecated app.tenancy, with the
+mode defaulting to grafana-organization.
 */}}
-{{- define "mcp-prometheus.tenancyMode" -}}
-{{- .Values.app.tenancy.mode | default "grafana-organization" -}}
+{{- define "mcp-prometheus.tenancy" -}}
+{{- $deprecated := .Values.app.tenancy -}}
+{{- $tenants := .Values.tenancy.static.tenants -}}
+{{- $groups := .Values.tenancy.static.groups -}}
+{{- if not (or $tenants $groups) -}}
+{{- $tenants = splitList "," ($deprecated.static.tenants | nospace) | compact -}}
+{{- $groups = $deprecated.static.groups -}}
+{{- end -}}
+{{- dict "mode" (coalesce .Values.tenancy.mode $deprecated.mode "grafana-organization") "tenants" $tenants "groups" $groups | toJson -}}
 {{- end }}
 
 {{/*
@@ -68,8 +76,8 @@ redirectURL: [OAUTH_DEX_REDIRECT_URL, OAUTH_REDIRECT_URL, DEX_REDIRECT_URL]
 
 {{/*
 The values the chart renders with, as the library reads them, resolved once
-per render into .Values: oauth, observability, httpRoute and
-ciliumNetworkPolicy, each set key over the value derived from the deprecated
+per render into .Values: oauth, observability, httpRoute,
+ciliumNetworkPolicy and networkPolicy, each set key over the value derived from the deprecated
 keys over mcp-prometheus's defaults. The server's own env is kept under
 .Values.__mcpPrometheus.env, and the deprecated app.env names read into oauth
 under .Values.__mcpPrometheus.deprecatedEnv. Every template that reads one of
@@ -99,10 +107,7 @@ these calls this first.
 {{- end -}}
 
 {{- /* oauth: mcp-prometheus's defaults, then the deprecated app.oauth, then oauth. */ -}}
-{{- $defaults := dict
-  "enabled" false
-  "storage" (dict "valkey" (dict "tls" false))
--}}
+{{- $defaults := dict "enabled" false -}}
 {{- $openIDProvider := dict "type" "dex" "client" dict -}}
 {{- with $fromEnv.dexIssuer }}{{ $_ := set $openIDProvider "issuer" . }}{{ end -}}
 {{- with $fromEnv.dexClientID }}{{ $_ := set $openIDProvider.client "id" . }}{{ end -}}
@@ -118,17 +123,14 @@ these calls this first.
 {{- $encryptionKey = dict "secretKeyRef" (dict "name" (printf "%s-oauth" $fullname) "key" "OAUTH_ENCRYPTION_KEY") -}}
 {{- end -}}
 {{- $valkey := dict "address" $deprecated.storage.valkey.url "tls" $deprecated.storage.valkey.tlsEnabled -}}
-{{- if $deprecated.enabled }}{{ with $deprecated.storage.valkey.keyPrefix }}{{ $_ := set $valkey "keyPrefix" . }}{{ end }}{{ end -}}
+{{- with $deprecated.storage.valkey.keyPrefix }}{{ $_ := set $valkey "keyPrefix" . }}{{ end -}}
 {{- with $deprecated.storage.valkey.existingSecret -}}
 {{- $_ := set $valkey "password" (dict "secretKeyRef" (dict "name" . "key" ($deprecated.storage.valkey.secretKeyPassword | default "valkey-password"))) -}}
 {{- end -}}
 {{- $authorizationServer := dict "openIDProvider" $openIDProvider -}}
 {{- with $fromEnv.issuer }}{{ $_ := set $authorizationServer "issuer" . }}{{ end -}}
-{{- $fromDeprecated := dict
-  "enabled" $deprecated.enabled
-  "authorizationServer" $authorizationServer
-  "storage" (dict "type" $deprecated.storage.type "valkey" $valkey)
--}}
+{{- $fromDeprecated := dict "enabled" $deprecated.enabled "authorizationServer" $authorizationServer -}}
+{{- if $deprecated.enabled }}{{ $_ := set $fromDeprecated "storage" (dict "type" $deprecated.storage.type "valkey" $valkey) }}{{ end -}}
 {{- with $encryptionKey }}{{ $_ := set $fromDeprecated "encryptionKey" . }}{{ end -}}
 {{- $set := deepCopy (.Values.oauth | default dict) -}}
 {{- $oauth := mergeOverwrite $defaults $fromDeprecated (deepCopy $set) -}}
@@ -155,6 +157,12 @@ these calls this first.
 {{- end -}}
 {{- $_ := set .Values "oauth" $oauth -}}
 
+{{- /* The backends: a set value replaces the app.env variable of the same setting. */ -}}
+{{- $backends := dict -}}
+{{- with .Values.prometheus.url }}{{ $_ := set $backends "PROMETHEUS_URL" . }}{{ end -}}
+{{- with .Values.alertmanager.url }}{{ $_ := set $backends "ALERTMANAGER_URL" . }}{{ end -}}
+{{- if not .Values.allowBackendURLOverrides }}{{ $_ := set $backends "MCP_ALLOW_BACKEND_URL_OVERRIDES" "false" }}{{ end -}}
+
 {{- /* The server's own env: the deprecated settings without an oauth key, then app.env without the names read into oauth. */ -}}
 {{- $env := list -}}
 {{- if $oauth.enabled -}}
@@ -163,20 +171,23 @@ these calls this first.
 {{- $env = append $env (dict "name" "OAUTH_DEX_REDIRECT_URL" "value" .) -}}
 {{- end -}}
 {{- end -}}
-{{- if not (empty $app.tenancy.static.groups) -}}
-{{- $env = append $env (dict "name" "TENANCY_STATIC_GROUP_MAP" "value" (toJson $app.tenancy.static.groups)) -}}
+{{- with (include "mcp-prometheus.tenancy" . | fromJson).groups -}}
+{{- $env = append $env (dict "name" "TENANCY_STATIC_GROUP_MAP" "value" (toJson .)) -}}
 {{- end -}}
+{{- end -}}
+{{- range $name, $value := $backends -}}
+{{- $env = append $env (dict "name" $name "value" $value) -}}
 {{- end -}}
 {{- range $app.env -}}
-{{- if not (and (hasKey . "value") (hasKey $consumed .name)) -}}
+{{- if not (or (hasKey $backends .name) (and (hasKey . "value") (hasKey $consumed .name))) -}}
 {{- $env = append $env . -}}
 {{- end -}}
 {{- end -}}
 
-{{- /* observability.metrics: monitoring over port 9091, then observability. */ -}}
+{{- /* observability.metrics: monitoring, then observability. */ -}}
 {{- $monitor := $.Values.monitoring.serviceMonitor -}}
 {{- $deprecatedMonitor := dict "enabled" $monitor.enabled "labels" ($monitor.labels | default dict) -}}
-{{- $metrics := dict "enabled" $.Values.monitoring.enabled "port" 9091 "serviceMonitor" $deprecatedMonitor -}}
+{{- $metrics := dict "enabled" $.Values.monitoring.enabled "serviceMonitor" $deprecatedMonitor -}}
 {{- $observability := deepCopy ($.Values.observability | default dict) -}}
 {{- $_ = set $observability "metrics" (mergeOverwrite $metrics (dig "metrics" dict $observability)) -}}
 {{- $_ = set .Values "observability" $observability -}}
@@ -210,6 +221,23 @@ these calls this first.
 {{- $_ = set $policy "egress" (concat $egress ($policy.egress | default list)) -}}
 {{- $_ = set .Values "ciliumNetworkPolicy" $policy -}}
 
+{{- /* networkPolicy: the same clients and collectors, then networkPolicy.ingress and egress. */ -}}
+{{- $peers := list
+  (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "agent-platform")) "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "muster")))
+  (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "kube-system")) "podSelector" (dict "matchLabels" (dict "app" "teleport-kube-agent")))
+-}}
+{{- if $route.enabled -}}
+{{- $peers = append $peers (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "envoy-gateway-system")) "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "envoy"))) -}}
+{{- end -}}
+{{- $rules := list (dict "from" $peers "ports" (list (dict "port" "http" "protocol" "TCP"))) -}}
+{{- if $metrics.enabled -}}
+{{- $rules = append $rules (dict "from" (list (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "kube-system")) "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/instance" "alloy-metrics")))) "ports" (list (dict "port" "metrics" "protocol" "TCP"))) -}}
+{{- end -}}
+{{- $networkPolicy := deepCopy ($.Values.networkPolicy | default dict) -}}
+{{- $_ = set $networkPolicy "ingress" (concat $rules ($networkPolicy.ingress | default list)) -}}
+{{- $_ = set $networkPolicy "egress" (concat (list dict) ($networkPolicy.egress | default list)) -}}
+{{- $_ = set .Values "networkPolicy" $networkPolicy -}}
+
 {{- $_ = set .Values "__mcpPrometheus" (dict "env" $env "deprecatedEnv" (keys $consumed | sortAlpha)) -}}
 {{- end -}}
 {{- end }}
@@ -227,7 +255,13 @@ each, for NOTES.txt.
 - app.env {{ join ", " . }}: use oauth.authorizationServer.issuer and oauth.authorizationServer.openIDProvider.
 {{- end }}
 {{- if .Values.app.env }}
-- app.env: use extraEnv.
+- app.env: use prometheus.url, alertmanager.url, allowBackendURLOverrides and extraEnv.
+{{- end }}
+{{- if or .Values.app.tenancy.mode .Values.app.tenancy.static.tenants .Values.app.tenancy.static.groups }}
+- app.tenancy: use tenancy.
+{{- end }}
+{{- if ne .Values.app.server.transport "streamable-http" }}
+- app.server.transport: sse is removed, use streamable-http.
 {{- end }}
 {{- if .Values.gatewayAPI.enabled }}
 - gatewayAPI.enabled and gatewayAPI.httpRoute: use httpRoute.

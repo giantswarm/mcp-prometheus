@@ -5551,8 +5551,24 @@
     "$ref": "#/$defs/values.schema.json",
     "type": "object",
     "properties": {
+        "alertmanager": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "Base URL of the Alertmanager API, such as http://mimir-gateway.mimir.svc/alertmanager. It shares the credentials and TLS settings of Prometheus."
+                }
+            }
+        },
+        "allowBackendURLOverrides": {
+            "type": "boolean",
+            "description": "Let a tool call name another Prometheus or Alertmanager URL. The configured credentials are not sent there."
+        },
         "app": {
             "type": "object",
+            "description": "Deprecated: every key below app has a replacement and is removed in the next release (docs/chart-values-migration.md).",
+            "deprecated": true,
             "additionalProperties": false,
             "properties": {
                 "env": {
@@ -5660,17 +5676,10 @@
                 },
                 "server": {
                     "type": "object",
+                    "description": "Deprecated: the sse transport is removed in the next release.",
+                    "deprecated": true,
                     "additionalProperties": false,
                     "properties": {
-                        "debug": {
-                            "type": "boolean"
-                        },
-                        "httpAddr": {
-                            "type": "string"
-                        },
-                        "httpEndpoint": {
-                            "type": "string"
-                        },
                         "messageEndpoint": {
                             "type": "string"
                         },
@@ -5678,16 +5687,28 @@
                             "type": "string"
                         },
                         "transport": {
-                            "type": "string"
+                            "type": "string",
+                            "enum": [
+                                "streamable-http",
+                                "sse"
+                            ]
                         }
                     }
                 },
                 "tenancy": {
                     "type": "object",
+                    "description": "Deprecated: use tenancy. Each key is read only where the tenancy key is not set; static.tenants is a comma-separated list here.",
+                    "deprecated": true,
                     "additionalProperties": false,
                     "properties": {
                         "mode": {
-                            "type": "string"
+                            "type": "string",
+                            "enum": [
+                                "",
+                                "grafana-organization",
+                                "static",
+                                "none"
+                            ]
                         },
                         "static": {
                             "type": "object",
@@ -5743,9 +5764,6 @@
             "type": "string"
         },
         "externalDNSIP": {
-            "type": "string"
-        },
-        "fullnameOverride": {
             "type": "string"
         },
         "gatewayAPI": {
@@ -5813,6 +5831,16 @@
             "type": "object",
             "additionalProperties": true
         },
+        "logging": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "verbose": {
+                    "type": "boolean",
+                    "description": "Log at debug level."
+                }
+            }
+        },
         "managementCluster": {
             "type": "string"
         },
@@ -5840,14 +5868,60 @@
                 }
             }
         },
-        "nameOverride": {
-            "type": "string"
+        "prometheus": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "Base URL of the Prometheus or Mimir API, such as http://mimir-gateway.mimir.svc/prometheus. Its credentials, TLS settings and default tenant are the PROMETHEUS_* variables of the README, set in extraEnv."
+                }
+            }
         },
         "provider": {
             "type": "string"
         },
         "subscriptionID": {
             "type": "string"
+        },
+        "tenancy": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "description": "grafana-organization (the default while empty) reads GrafanaOrganization resources, static uses the tenants below, none passes org_id on as given, for a Prometheus without tenants.",
+                    "enum": [
+                        "",
+                        "grafana-organization",
+                        "static",
+                        "none"
+                    ]
+                },
+                "static": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "groups": {
+                            "type": "object",
+                            "description": "The Mimir tenant IDs by Dex group, such as team-ops: [prod-eu].",
+                            "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "tenants": {
+                            "type": "array",
+                            "description": "The Mimir tenant IDs of every authenticated person.",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
         }
     },
     "unevaluatedProperties": false

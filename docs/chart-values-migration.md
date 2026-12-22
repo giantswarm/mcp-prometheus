@@ -14,7 +14,12 @@ release sets. The next release removes them.
 | `app.env` `DEX_ISSUER_URL` (`OAUTH_DEX_ISSUER_URL`) | `oauth.authorizationServer.openIDProvider.issuer` |
 | `app.env` `DEX_CLIENT_ID` (`OAUTH_DEX_CLIENT_ID`) | `oauth.authorizationServer.openIDProvider.client.id` |
 | `app.env` `DEX_REDIRECT_URL`, `app.oauth.redirectURL` | none: the callback is the issuer plus `/oauth/callback` |
+| `app.env` `PROMETHEUS_URL`, `ALERTMANAGER_URL` | `prometheus.url`, `alertmanager.url` |
+| `app.env` `MCP_ALLOW_BACKEND_URL_OVERRIDES` | `allowBackendURLOverrides` |
 | `app.env`, its other variables | `extraEnv` |
+| `app.tenancy.mode`, `app.tenancy.static.groups` | `tenancy.mode`, `tenancy.static.groups` |
+| `app.tenancy.static.tenants` (comma-separated) | `tenancy.static.tenants` (a list) |
+| `app.server.transport: sse`, `sseEndpoint`, `messageEndpoint` | none: the sse transport is removed in the next release |
 | `app.oauth.existingSecret` | `oauth.authorizationServer.openIDProvider.client.secretKeyRef` and `oauth.encryptionKey.secretKeyRef`, each with its Secret's name and key (`DEX_CLIENT_SECRET` and `MCP_OAUTH_ENCRYPTION_KEY` in the Secrets the installations use, so stored tokens stay readable) |
 | `app.oauth.dexClientSecret`, `encryptionKey` | a Secret of your own, referenced as above; without `oauth.encryptionKey.secretKeyRef` the chart generates the key and keeps it across upgrades |
 | `app.oauth.dexCASecret` | `oauth.authorizationServer.openIDProvider.certificateAuthority.secretKeyRef` |
@@ -42,24 +47,33 @@ Refused from v0.17.0, since no installation sets them. Set the replacement inste
 | `app.oauth.resourceServer.trustedIssuers[].idPAuthorizationServer` | an entry in `oauth.authorizationServer.idPAuthorizationServers`, and a `trustedIssuers` entry only where the issuer's bearer tokens must be accepted too ([ID-JAG](id-jag.md)) |
 | `app.oauth.clientIDMetadataDocuments.preRegistered` | `oauth.authorizationServer.clientIDMetadataDocuments.preRegistered` |
 | `app.server.metricsAddr` | `observability.metrics.port` |
+| `app.server.httpAddr`, `httpEndpoint` | `service.port`, `mcp.path` |
+| `app.server.transport: stdio` | none: the chart serves HTTP |
+| `app.server.debug` | `logging.verbose` |
 | `gatewayAPI.httpRoute.labels`, `annotations`, `rules` | `httpRoute.labels`, `annotations`, `rules` |
 | `gatewayAPI.backendTrafficPolicy.timeout`, `annotations`, `labels` | `httpRoute.rules[].timeouts` |
 | `ingress` | `httpRoute`, or a route of your own |
 | `service.appProtocol` | none |
 | `ciliumNetworkPolicy.labels`, `annotations` and the `ingress` peer keys (`muster`, `metricsScrapers`, `teleportPeers`, `gatewayPeers`, `additionalPeers`) | the chart writes those rules itself; further rules go into `ciliumNetworkPolicy.ingress` and `egress` as written |
 
-Changed defaults: the HTTPRoute's rule sets a request timeout of 150 seconds, above the 2 minutes
-the server gives a tool call, whether or not a BackendTrafficPolicy was enabled before; a
-`httpRoute.rules` list replaces that rule, timeouts included. The probes call the http port, and
-`/metrics` stays on port 9091. The server refuses to start with both `app.tenancy.static.tenants`
-and `app.tenancy.static.groups`, where the groups won before. The Deployment keeps three old ReplicaSets, the container gets an
-ephemeral-storage request and limit, `GOMEMLIMIT` and `GOGC`, the pod a startup probe, and
-the ServiceMonitor a 60s interval and the `observability.giantswarm.io/tenant: giantswarm`
-label. The credentials are mounted as files under `/etc/mcp-oauth` instead of environment
-variables, and the CiliumNetworkPolicy allows DNS through Cilium's DNS proxy. Dynamic
-Client Registration is off (`OAUTH_ENABLE_DYNAMIC_CLIENT_REGISTRATION=false`); without an
-initial access token it registered no client before either. The forwarded ID tokens of
-`app.oauth.trustedAudiences` are validated as tokens of a trusted issuer rather than through
-`OAUTH_TRUSTED_AUDIENCES`: mcp-oauth audits and counts them as trusted-issuer tokens. With
-the `oauth` keys, `requireResourceAccessTokens` defaults to true, as MCP requires, and the
-chart refuses false without `trustedIssuers`.
+## Changed defaults
+
+- The HTTPRoute's rule sets a request timeout of 150 seconds, above the 2 minutes the server
+  gives a tool call. A `httpRoute.rules` list replaces that rule, timeout included.
+- `/metrics` moves from port 9091 to 9464, and the probes to the http port.
+- `oauth.storage.valkey.tls` defaults to true. For a Valkey without TLS set it to false:
+  `app.oauth.storage.valkey.tlsEnabled` defaults to false.
+- `requireResourceAccessTokens` defaults to true with the `oauth` keys, as MCP requires, and
+  the chart refuses false without `trustedIssuers`.
+- The forwarded ID tokens of `app.oauth.trustedAudiences` are validated as tokens of a trusted
+  issuer rather than through `OAUTH_TRUSTED_AUDIENCES`.
+- Dynamic Client Registration is off. Without an initial access token it registered no client
+  before either.
+- The server refuses to start with both `tenancy.static.tenants` and `tenancy.static.groups`.
+- The credentials are files under `/etc/mcp-oauth` instead of environment variables.
+- The CiliumNetworkPolicy allows DNS through Cilium's DNS proxy.
+- Autoscaling runs 2 to 6 replicas at 70% CPU when it is turned on.
+- The Deployment keeps three old ReplicaSets. The container gets an ephemeral-storage request
+  and limit, `GOMEMLIMIT` and `GOGC`, and the pod a startup probe.
+- The ServiceMonitor has a 60s interval and the `observability.giantswarm.io/tenant: giantswarm`
+  label.

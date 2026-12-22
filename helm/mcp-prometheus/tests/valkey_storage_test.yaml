@@ -1,5 +1,5 @@
 # Token storage: OAUTH_STORAGE_BACKEND and the OAUTH_VALKEY_* environment, the
-# password mounted as a file. Valkey runs without TLS by default here.
+# password mounted as a file. Valkey runs with TLS by default.
 #
 # Run with: helm unittest ./helm/mcp-prometheus
 
@@ -22,7 +22,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content: {name: OAUTH_STORAGE_BACKEND, value: memory}
 
-  - it: selects the Valkey store without TLS
+  - it: selects the Valkey store with TLS
     set:
       oauth.storage.type: valkey
       oauth.storage.valkey.address: mcp-prometheus-valkey.mcp-prometheus.svc:6379
@@ -37,7 +37,7 @@ tests:
           content: {name: OAUTH_VALKEY_ADDR, value: mcp-prometheus-valkey.mcp-prometheus.svc:6379}
       - contains:
           path: spec.template.spec.containers[0].env
-          content: {name: OAUTH_VALKEY_TLS, value: "false"}
+          content: {name: OAUTH_VALKEY_TLS, value: "true"}
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: OAUTH_VALKEY_PASSWORD_FILE, value: /etc/mcp-oauth/valkey-password}

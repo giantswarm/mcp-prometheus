@@ -7,9 +7,12 @@
 image:
   tag: "0.16.6"
 
-# 0.16.6 serves /healthz and /readyz on the metrics port only. From 0.17.0 on
-# the server has them on the http port, the chart's default: an image tag of
-# 0.17.0 or later needs no probe values here.
+# 0.16.6 serves /healthz and /readyz on its metrics port, 9091, only. From
+# 0.17.0 on the server has them on the http port, the chart's default: an image
+# tag of 0.17.0 or later needs neither the port nor the probe values here.
+observability:
+  metrics:
+    port: 9091
 livenessProbe: &probe
   httpGet:
     path: /healthz

@@ -24,12 +24,10 @@ tests:
             - serve
             - --transport=streamable-http
             - --http-addr=:8080
-            - --sse-endpoint=/sse
-            - --message-endpoint=/message
             - --http-endpoint=/mcp
       - contains:
           path: spec.template.spec.containers[0].ports
-          content: {name: metrics, containerPort: 9091, protocol: TCP}
+          content: {name: metrics, containerPort: 9464, protocol: TCP}
 
   - it: keeps the selector labels of the previous chart
     template: templates/deployment.yaml
@@ -61,7 +59,7 @@ tests:
           content: {name: OTEL_METRICS_EXPORTER, value: prometheus}
       - contains:
           path: spec.template.spec.containers[0].env
-          content: {name: OTEL_EXPORTER_PROMETHEUS_PORT, value: "9091"}
+          content: {name: OTEL_EXPORTER_PROMETHEUS_PORT, value: "9464"}
 
   - it: exports traces over OTLP
     template: templates/deployment.yaml
@@ -110,7 +108,7 @@ tests:
           content: {name: OTEL_METRICS_EXPORTER, value: none}
       - notContains:
           path: spec.template.spec.containers[0].ports
-          content: {name: metrics, containerPort: 9091, protocol: TCP}
+          content: {name: metrics, containerPort: 9464, protocol: TCP}
 
   - it: reads the deprecated monitoring values
     set:
@@ -121,7 +119,7 @@ tests:
       - template: templates/service.yaml
         contains:
           path: spec.ports
-          content: {name: metrics, port: 9091, targetPort: metrics, protocol: TCP}
+          content: {name: metrics, port: 9464, targetPort: metrics, protocol: TCP}
       - template: templates/servicemonitor.yaml
         equal:
           path: spec.endpoints[0]
@@ -199,15 +197,15 @@ tests:
       oauth.authorizationServer.openIDProvider.issuer: https://dex.example.com
       oauth.authorizationServer.openIDProvider.client.id: mcp-prometheus
       oauth.authorizationServer.openIDProvider.client.secretKeyRef.name: credentials
-      app.tenancy.mode: static
-      app.tenancy.static.tenants: prod-eu
+      tenancy.mode: static
+      tenancy.static.tenants: [prod-eu, prod-us]
     asserts:
       - contains:
           path: spec.template.spec.containers[0].args
           content: --tenancy-mode=static
       - contains:
           path: spec.template.spec.containers[0].args
-          content: --static-tenants=prod-eu
+          content: --static-tenants=prod-eu,prod-us
 
   - it: passes the static group map to the server
     template: templates/deployment.yaml
@@ -217,8 +215,8 @@ tests:
       oauth.authorizationServer.openIDProvider.issuer: https://dex.example.com
       oauth.authorizationServer.openIDProvider.client.id: mcp-prometheus
       oauth.authorizationServer.openIDProvider.client.secretKeyRef.name: credentials
-      app.tenancy.mode: static
-      app.tenancy.static.groups:
+      tenancy.mode: static
+      tenancy.static.groups:
         team-ops: [prod-eu]
     asserts:
       - contains:
@@ -268,3 +266,61 @@ tests:
         equal:
           path: metadata.labels["application.giantswarm.io/team"]
           value: atlas
+
+  - it: reads the deprecated app.tenancy values where tenancy sets none
+    template: templates/deployment.yaml
+    set:
+      app.oauth.enabled: true
+      app.oauth.existingSecret: credentials
+      oauth.authorizationServer.issuer: https://mcp-prometheus.example.com
+      oauth.authorizationServer.openIDProvider.issuer: https://dex.example.com
+      oauth.authorizationServer.openIDProvider.client.id: mcp-prometheus
+      app.tenancy.mode: static
+      app.tenancy.static.tenants: prod-eu, prod-us
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --tenancy-mode=static
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --static-tenants=prod-eu,prod-us
+
+  - it: passes the backends to the server, over app.env
+    template: templates/deployment.yaml
+    set:
+      prometheus.url: http://mimir.example.svc/prometheus
+      alertmanager.url: http://mimir.example.svc/alertmanager
+      allowBackendURLOverrides: false
+      app.env:
+        - {name: PROMETHEUS_URL, value: http://old.example.svc}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: PROMETHEUS_URL, value: http://mimir.example.svc/prometheus}
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ALERTMANAGER_URL, value: http://mimir.example.svc/alertmanager}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: MCP_ALLOW_BACKEND_URL_OVERRIDES, value: "false"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: PROMETHEUS_URL, value: http://old.example.svc}
+
+  - it: serves the library's MCP path and port, and logs verbosely
+    template: templates/deployment.yaml
+    set:
+      mcp.path: /prometheus/mcp
+      service.port: 9000
+      logging.verbose: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --http-endpoint=/prometheus/mcp
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --http-addr=:9000
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --debug

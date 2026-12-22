@@ -4,19 +4,20 @@ and the server's own env (mcp-prometheus.resolveValues).
 */ -}}
 {{- include "mcp-prometheus.resolveValues" . -}}
 {{- $server := .Values.app.server -}}
+{{- $tenancy := include "mcp-prometheus.tenancy" . | fromJson -}}
 {{- $args := list
   "serve"
   (printf "--transport=%s" $server.transport)
-  (printf "--http-addr=%s" $server.httpAddr)
-  (printf "--sse-endpoint=%s" $server.sseEndpoint)
-  (printf "--message-endpoint=%s" $server.messageEndpoint)
-  (printf "--http-endpoint=%s" $server.httpEndpoint)
+  (printf "--http-addr=:%d" (int (include "helm-mcp-lib.service.values" . | fromJson).port))
+  (printf "--http-endpoint=%s" (include "helm-mcp-lib.mcp.values" . | fromJson).path)
 -}}
-{{- if $server.debug }}{{ $args = append $args "--debug" }}{{ end -}}
+{{- if eq $server.transport "sse" -}}
+{{- $args = concat $args (list (printf "--sse-endpoint=%s" $server.sseEndpoint) (printf "--message-endpoint=%s" $server.messageEndpoint)) -}}
+{{- end -}}
+{{- if .Values.logging.verbose }}{{ $args = append $args "--debug" }}{{ end -}}
 {{- if .Values.oauth.enabled -}}
-{{- $args = append $args "--enable-oauth" -}}
-{{- $args = append $args (printf "--tenancy-mode=%s" (include "mcp-prometheus.tenancyMode" .)) -}}
-{{- with .Values.app.tenancy.static.tenants }}{{ $args = append $args (printf "--static-tenants=%s" .) }}{{ end -}}
+{{- $args = concat $args (list "--enable-oauth" (printf "--tenancy-mode=%s" $tenancy.mode)) -}}
+{{- with $tenancy.tenants }}{{ $args = append $args (printf "--static-tenants=%s" (join "," .)) }}{{ end -}}
 {{- end -}}
 {{- $podAnnotations := dict -}}
 {{- if eq (include "mcp-prometheus.rendersOAuthSecret" .) "true" -}}

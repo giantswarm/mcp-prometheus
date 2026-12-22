@@ -1,84 +1,62 @@
 # Default values for mcp-prometheus. The chart renders its objects with the
-# helm-mcp-lib library chart: keys marked as the library's are documented in
-# its values schema (charts/helm-mcp-lib/schemas), and the values below set
-# mcp-prometheus's defaults over the library's.
+# helm-mcp-lib library chart, whose values schema (charts/helm-mcp-lib/schemas)
+# documents every key marked hidden here and the library keys this file leaves
+# out, such as image, replicaCount, service and extraEnv. The values below are
+# mcp-prometheus's own and its defaults over the library's.
 
-# -- Replicas while autoscaling is off.
-replicaCount: 1  # @schema hidden: true
+prometheus:
+  # -- Base URL of the Prometheus or Mimir API, such as
+  # http://mimir-gateway.mimir.svc/prometheus. Its credentials, TLS settings and
+  # default tenant are the PROMETHEUS_* variables of the README, set in extraEnv.
+  url: ""
 
-image:  # @schema hidden: true
-  registry: gsoci.azurecr.io
-  repository: giantswarm/mcp-prometheus
-  pullPolicy: IfNotPresent
-  # Overrides the image tag whose default is the chart appVersion.
-  tag: ""
+alertmanager:
+  # -- Base URL of the Alertmanager API, such as
+  # http://mimir-gateway.mimir.svc/alertmanager. It shares the credentials and
+  # TLS settings of Prometheus.
+  url: ""
 
-imagePullSecrets: []  # @schema hidden: true
-nameOverride: ""
-fullnameOverride: ""
+# -- Let a tool call name another Prometheus or Alertmanager URL. The configured
+# credentials are not sent there.
+allowBackendURLOverrides: true
 
-# The ServiceAccount token is mounted: tenancy mode grafana-organization reads
-# GrafanaOrganization resources through the Kubernetes API.
-serviceAccount:  # @schema hidden: true
-  create: true
-  automount: true
-  annotations: {}
-  name: ""
+# How a caller's identity becomes the Mimir tenants a request may read. Used
+# while oauth.enabled is true.
+tenancy:
+  # -- grafana-organization (the default while empty) reads GrafanaOrganization
+  # resources, static uses the tenants below, none passes org_id on as given,
+  # for a Prometheus without tenants.
+  mode: ""  # @schema enum: ["", grafana-organization, static, none]
+  # Set either tenants or groups: the server refuses to start with both.
+  static:
+    # -- The Mimir tenant IDs of every authenticated person.
+    tenants: []  # @schema item: string
+    # -- The Mimir tenant IDs by Dex group, such as team-ops: [prod-eu].
+    groups: {}  # @schema additionalProperties: {"type": "array", "items": {"type": "string"}}
 
-podAnnotations: {}  # @schema hidden: true
-podLabels: {}  # @schema hidden: true
+logging:
+  # -- Log at debug level.
+  verbose: false
 
-# The image's USER is a name, not a number: runAsUser lets the kubelet verify
-# runAsNonRoot.
-podSecurityContext:  # @schema hidden: true
-  runAsUser: 1000
-  runAsGroup: 1000
-  runAsNonRoot: true
-  fsGroup: 1000
-
-securityContext:  # @schema hidden: true
-  runAsUser: 1000
-  runAsGroup: 1000
-
-service:  # @schema hidden: true
-  type: ClusterIP
-  port: 8080
-
-resources:  # @schema hidden: true
-  limits:
-    cpu: 500m
-    memory: 512Mi
-  requests:
-    cpu: 100m
-    memory: 128Mi
-
-# The probes default to /healthz and /readyz on the http port. Values set here
-# are merged over that default.
-livenessProbe: {}  # @schema hidden: true
-readinessProbe: {}  # @schema hidden: true
-startupProbe: {}  # @schema hidden: true
-
-autoscaling:  # @schema hidden: true
-  enabled: false
-  minReplicas: 1
-  maxReplicas: 100
-  targetCPUUtilizationPercentage: 80
-
-# The server's metrics endpoint with its ServiceMonitor, and the OTLP export of
-# its traces (the library's observability.*). metrics.port defaults to 9091 here.
-observability: {}  # @schema hidden: true
-
-# The library's OAuth values (oauth.* in its schema): the server's own
-# authorization server, its OpenID Provider, the issuers it trusts and the
-# token storage. Defaults that differ from the library's: OAuth off and Valkey
-# without TLS. Set the keys here; the app.oauth keys are deprecated and read
-# only where the key here is not set.
+# The library's OAuth values: the server's own authorization server, its
+# OpenID Provider, the issuers it trusts and the token storage. OAuth is off by
+# default here.
 oauth: {}  # @schema hidden: true
 
-# The HTTPRoute of the server's public hostname (the library's httpRoute.*).
-# Its rule's Gateway API request timeout stays above the 2 minutes the server
-# gives a tool call; Envoy Gateway's default of 15s would end long queries.
-# A rules list set here replaces this one, timeouts included.
+# The server's metrics endpoint with its ServiceMonitor, and the OTLP export of
+# its traces.
+observability: {}  # @schema hidden: true
+
+# The registration of this server with muster, off by default.
+muster:  # @schema hidden: true
+  mcpServer:
+    displayName: Prometheus
+    description: Queries Prometheus and Mimir metrics, metadata, rules and alerts
+
+# The HTTPRoute of the server's public hostname. Its rule's Gateway API request
+# timeout stays above the 2 minutes the server gives a tool call; Envoy
+# Gateway's default of 15s would end long queries. A rules list set here
+# replaces this one, timeouts included.
 httpRoute:  # @schema hidden: true
   rules:
     - matches:
@@ -88,24 +66,46 @@ httpRoute:  # @schema hidden: true
       timeouts:
         request: "150s"
 
-# The CiliumNetworkPolicy (the library's ciliumNetworkPolicy.*). The chart
-# writes the rules mcp-prometheus needs; ingress and egress add further rules
-# as written. Ingress admits muster (namespace agent-platform), the Teleport
-# agent (a muster on another cluster reaches the server through it), the
-# gateway's proxies while httpRoute is on, the metrics collectors on the
-# metrics port, and the kubelet's probes. Egress allows the cluster
-# (Prometheus, Mimir, Valkey) and, with OAuth, the world (the identity
-# provider). Set enabled false where Cilium does not run.
+# The ServiceAccount token is mounted: tenancy mode grafana-organization reads
+# GrafanaOrganization resources through the Kubernetes API.
+serviceAccount:  # @schema hidden: true
+  automount: true
+
+# The image's USER is a name, not a number: runAsUser lets the kubelet verify
+# runAsNonRoot.
+podSecurityContext:  # @schema hidden: true
+  runAsUser: 1000
+  runAsGroup: 1000
+
+securityContext:  # @schema hidden: true
+  runAsUser: 1000
+  runAsGroup: 1000
+
+resources:  # @schema hidden: true
+  requests:
+    cpu: 100m
+  limits:
+    memory: 512Mi
+
+# The CiliumNetworkPolicy. The chart writes the rules mcp-prometheus needs;
+# ingress and egress add further rules as written. Ingress admits muster
+# (namespace agent-platform), the Teleport agent (a muster on another cluster
+# reaches the server through it), the gateway's proxies while httpRoute is on,
+# the metrics collectors on the metrics port, and the kubelet's probes. Egress
+# allows the cluster (Prometheus, Mimir, Valkey) and, with OAuth, the world
+# (the identity provider). Set enabled false where Cilium does not run.
 ciliumNetworkPolicy:  # @schema hidden: true
   enabled: true
   ingress: []
   egress: []
 
-nodeSelector: {}  # @schema hidden: true
-
-tolerations: []  # @schema hidden: true
-
-affinity: {}  # @schema hidden: true
+# The NetworkPolicy for clusters without Cilium, off by default. The chart
+# writes the same ingress rules, and allows all egress; ingress and egress add
+# further rules as written.
+networkPolicy:  # @schema hidden: true
+  enabled: false
+  ingress: []
+  egress: []
 
 # -- Deprecated: use observability.metrics. Read only where
 # observability.metrics does not set the key.
@@ -115,23 +115,17 @@ monitoring:  # @schema deprecated: true
     enabled: false
     labels: {}  # @schema additionalProperties: true
 
-# Application specific configuration
-app:
-  # Server configuration
-  server:
-    # Transport type: streamable-http, stdio, or sse (deprecated, removed in the
-    # next release)
-    transport: "streamable-http"
-    # HTTP server address (for sse and streamable-http transports)
-    httpAddr: ":8080"
+# -- Deprecated: every key below app has a replacement and is removed in the
+# next release (docs/chart-values-migration.md).
+app:  # @schema deprecated: true
+  # -- Deprecated: the sse transport is removed in the next release.
+  server:  # @schema deprecated: true
+    # Transport type: streamable-http or sse
+    transport: "streamable-http"  # @schema enum: [streamable-http, sse]
     # SSE endpoint path (for sse transport)
     sseEndpoint: "/sse"
     # Message endpoint path (for sse transport)
     messageEndpoint: "/message"
-    # HTTP endpoint path (for streamable-http transport)
-    httpEndpoint: "/mcp"
-    # Enable debug logging
-    debug: false
 
   # -- Deprecated: use oauth (the library's values). Each key here is read only
   # where the oauth key it maps to is not set, and the whole block is removed
@@ -203,31 +197,12 @@ app:
     # neither.
     trustedAudiences: []  # @schema item: string
 
-  # Tenancy resolution configuration (only relevant when oauth.enabled: true).
-  tenancy:
-    # Resolution mode.
-    #   grafana-organization — read GrafanaOrganization CRDs from Kubernetes (default).
-    #   static               — fixed tenant list or group→tenants map from config.
-    #   none                 — single-tenant Prometheus: OAuth authenticates the
-    #                          caller, no tenant header is injected (an explicit
-    #                          org_id or PROMETHEUS_ORGID passes through verbatim).
-    mode: "grafana-organization"
-
+  # -- Deprecated: use tenancy. Each key is read only where the tenancy key is
+  # not set; static.tenants is a comma-separated list here.
+  tenancy:  # @schema deprecated: true
+    mode: ""  # @schema enum: ["", grafana-organization, static, none]
     static:
-      # Comma-separated Mimir tenant IDs returned for all authenticated users.
-      # Used when mode is "static". Set either tenants or groups: the server
-      # refuses to start with both.
       tenants: ""
-
-      # Map of Dex group name → list of Mimir tenant IDs.
-      # Each person gets the tenants of their groups.
-      # Example:
-      #   groups:
-      #     team-ops:
-      #       - prod-eu
-      #       - prod-us
-      #     team-dev:
-      #       - staging
       groups: {}  # @schema additionalProperties: {"type": "array", "items": {"type": "string"}}
 
   # -- Deprecated: use extraEnv (the library's). Environment variables of the

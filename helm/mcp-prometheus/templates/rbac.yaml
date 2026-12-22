@@ -1,13 +1,13 @@
 {{- include "mcp-prometheus.resolveValues" . -}}
-{{- $needsK8s := and .Values.oauth.enabled (eq (include "mcp-prometheus.tenancyMode" .) "grafana-organization") -}}
-{{- if and .Values.serviceAccount.create $needsK8s -}}
+{{- $needsK8s := and .Values.oauth.enabled (eq (include "mcp-prometheus.tenancy" . | fromJson).mode "grafana-organization") -}}
+{{- if and (include "helm-mcp-lib.serviceAccount.values" . | fromJson).create $needsK8s -}}
 {{/*
 ClusterRole granting the mcp-prometheus ServiceAccount read access to
 GrafanaOrganization CRDs so the tenancy resolver can map authenticated
 user groups to Mimir tenant IDs.
 
 This resource is only created when OAuth 2.1 is enabled
-(oauth.enabled: true) and app.tenancy.mode is grafana-organization;
+(oauth.enabled: true) and tenancy.mode is grafana-organization;
 the static and none modes never touch the Kubernetes API.
 */}}
 apiVersion: rbac.authorization.k8s.io/v1
