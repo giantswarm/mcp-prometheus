@@ -91,11 +91,11 @@ func TestTimeParametersAcceptUnixSeconds(t *testing.T) {
 			_, err := client.ListLabelNames(ctx, LabelOptions{StartTime: start, EndTime: end})
 			return err
 		},
-		"label values": func() error {
+		labelValuesCase: func() error {
 			_, err := client.ListLabelValues(ctx, "job", LabelOptions{StartTime: start, EndTime: end})
 			return err
 		},
-		"series": func() error {
+		seriesCase: func() error {
 			_, err := client.FindSeries(ctx, []string{"up"}, SeriesOptions{StartTime: start, EndTime: end})
 			return err
 		},

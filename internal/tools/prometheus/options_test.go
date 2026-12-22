@@ -99,11 +99,11 @@ func TestListingOptions_InvalidLimitIsRefused(t *testing.T) {
 			_, err := c.ListLabelNames(context.Background(), LabelOptions{Limit: badLimit})
 			return err
 		},
-		"label values": func(c *Client) error {
+		labelValuesCase: func(c *Client) error {
 			_, err := c.ListLabelValues(context.Background(), "job", LabelOptions{Limit: badLimit})
 			return err
 		},
-		"series": func(c *Client) error {
+		seriesCase: func(c *Client) error {
 			_, err := c.FindSeries(context.Background(), []string{"up"}, SeriesOptions{Limit: badLimit})
 			return err
 		},

@@ -15,7 +15,12 @@ import (
 	"github.com/giantswarm/mcp-prometheus/internal/server"
 )
 
-const nameLabel = "__name__"
+const (
+	nameLabel = "__name__"
+
+	labelValuesCase = "label values"
+	seriesCase      = "series"
+)
 
 // listingBackend serves total label values and series, cutting them to the
 // limit query parameter the way Prometheus does.
@@ -60,8 +65,8 @@ func TestListingToolsHonourLimit(t *testing.T) {
 		unit       string
 		defaultCap int
 	}{
-		{"label values", handleListLabelValues, map[string]any{"label": nameLabel}, "values", maxListedLabelValues},
-		{"series", handleFindSeries, map[string]any{"matches": []any{`{__name__=~".+"}`}}, "series", maxListedSeries},
+		{labelValuesCase, handleListLabelValues, map[string]any{"label": nameLabel}, "values", maxListedLabelValues},
+		{seriesCase, handleFindSeries, map[string]any{"matches": []any{`{__name__=~".+"}`}}, seriesCase, maxListedSeries},
 	}
 	cases := []struct {
 		name      string
