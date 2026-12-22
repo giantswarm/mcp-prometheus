@@ -5,7 +5,20 @@
 # never pushed and the pod hangs in ImagePullBackOff. Pinning to a real
 # released image makes the smoke deploy pull a tag that always exists.
 image:
-  tag: "0.2.7"
+  tag: "0.16.6"
+
+# 0.16.6 serves /healthz and /readyz on the metrics port only. From 0.17.0 on
+# the server has them on the http port, the chart's default: an image tag of
+# 0.17.0 or later needs no probe values here.
+livenessProbe: &probe
+  httpGet:
+    path: /healthz
+    port: metrics
+startupProbe: *probe
+readinessProbe:
+  httpGet:
+    path: /readyz
+    port: metrics
 
 ciliumNetworkPolicy:
   enabled: false
