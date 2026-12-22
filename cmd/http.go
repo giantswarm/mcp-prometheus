@@ -110,7 +110,9 @@ func serveHTTP(ctx context.Context, cfg httpConfig, mcpSrv *mcpserver.MCPServer,
 // its own.
 func newHTTPHandler(cfg httpConfig, mcpSrv *mcpserver.MCPServer, oauthHandler *handler.Handler, probes *health.Health, origins httpx.OriginPolicy, logger *slog.Logger) (http.Handler, error) {
 	mcpHandlers := map[string]http.Handler{}
-	resourcePath := cfg.HTTPEndpoint
+	// The Streamable HTTP endpoint's metadata route comes from the OAuth
+	// handler's own protected paths (oauthProtectedPaths).
+	metadataPath := ""
 	switch cfg.Transport {
 	case transportStreamableHTTP:
 		mcpHandlers[cfg.HTTPEndpoint] = mcpserver.NewStreamableHTTPServer(mcpSrv,
@@ -127,7 +129,7 @@ func newHTTPHandler(cfg httpConfig, mcpSrv *mcpserver.MCPServer, oauthHandler *h
 			mcpserver.WithMessageEndpoint(cfg.MessageEndpoint),
 			mcpserver.WithSSEAllowedHosts(origins.AllowedHosts...),
 		)
-		resourcePath = cfg.SSEEndpoint
+		metadataPath = cfg.SSEEndpoint
 		mcpHandlers[cfg.SSEEndpoint] = sse.SSEHandler()
 		mcpHandlers[cfg.MessageEndpoint] = sse.MessageHandler()
 	default:
@@ -137,7 +139,7 @@ func newHTTPHandler(cfg httpConfig, mcpSrv *mcpserver.MCPServer, oauthHandler *h
 	mux := http.NewServeMux()
 	probes.Mount(mux)
 	if oauthHandler != nil {
-		oauthHandler.RegisterOAuthRoutes(mux, handler.OAuthRoutesOptions{MCPPath: resourcePath, IncludeMetadata: true})
+		oauthHandler.RegisterOAuthRoutes(mux, handler.OAuthRoutesOptions{MCPPath: metadataPath, IncludeMetadata: true})
 	}
 	for path, h := range mcpHandlers {
 		if oauthHandler != nil {
