@@ -3,7 +3,8 @@
 `PROMETHEUS_URL` and `ALERTMANAGER_URL` configure independent service endpoints.
 Alertmanager shares the configured Prometheus authentication settings.
 
-`MCP_ALLOW_BACKEND_URL_OVERRIDES` defaults to `true`. Set it to `false` to reject
+`MCP_ALLOW_BACKEND_URL_OVERRIDES` defaults to `true` in the server. The chart sets it to
+`false` unless `allowBackendURLOverrides` is `true`. `false` rejects
 caller-supplied destinations different from the corresponding configured endpoint.
 An equivalent URL is accepted: hostname case, default ports and a trailing slash
 are normalized. Invalid boolean configuration fails startup.

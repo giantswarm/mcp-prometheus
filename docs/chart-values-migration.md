@@ -15,7 +15,7 @@ release sets. The next release removes them.
 | `app.env` `DEX_CLIENT_ID` (`OAUTH_DEX_CLIENT_ID`) | `oauth.authorizationServer.openIDProvider.client.id` |
 | `app.env` `DEX_REDIRECT_URL`, `app.oauth.redirectURL` | none: the callback is the issuer plus `/oauth/callback` |
 | `app.env` `PROMETHEUS_URL`, `ALERTMANAGER_URL` | `prometheus.url`, `alertmanager.url` |
-| `app.env` `MCP_ALLOW_BACKEND_URL_OVERRIDES` | `allowBackendURLOverrides` |
+| `app.env` `MCP_ALLOW_BACKEND_URL_OVERRIDES` | `allowBackendURLOverrides`, `false` by default: the variable alone no longer allows overrides, set the value to `true` |
 | `app.env`, its other variables | `extraEnv` |
 | `app.tenancy.mode`, `app.tenancy.static.groups` | `tenancy.mode`, `tenancy.static.groups` |
 | `app.tenancy.static.tenants` (comma-separated) | `tenancy.static.tenants` (a list) |
