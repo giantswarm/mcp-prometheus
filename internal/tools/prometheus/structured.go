@@ -92,7 +92,8 @@ func queryData(result *QueryResult, maxLen int) (structuredData, error) {
 		return cappedData(data, v, 0, "", maxLen, queryNarrowing)
 	}
 
-	// What is left is a scalar, one [time, value] pair: nothing to cut.
+	// What is left is a scalar, one [time, value] pair: nothing to cut. A
+	// string result is an error before this, client_golang does not decode it.
 	data.Result = result.Result
 	return data, nil
 }

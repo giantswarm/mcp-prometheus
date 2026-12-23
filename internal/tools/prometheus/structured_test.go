@@ -254,6 +254,16 @@ func TestErrorResultsCarryNoStructuredContent(t *testing.T) {
 	}
 }
 
+// If client_golang starts to decode string results, queryOutputSchema has to
+// allow them.
+func TestStringResultIsAnError(t *testing.T) {
+	backend := structuredServer(t, `{"resultType":"string","result":[1700000000,"foo"]}`)
+	res := callOverWire(t, backend, toolExecuteQuery, `{"query":"\"foo\""}`)
+	assert.True(t, res.IsError)
+	assert.Contains(t, res.text(t), `unexpected value type "string"`)
+	assert.Empty(t, res.StructuredContent)
+}
+
 func TestOutputSchemasDeclaredAndEnforced(t *testing.T) {
 	for _, tool := range []string{toolExecuteQuery, toolExecuteRangeQuery, toolListLabelNames, toolListLabelValues, toolFindSeries} {
 		schema := registeredTool(t, tool).RawOutputSchema

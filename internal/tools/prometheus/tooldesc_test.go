@@ -53,8 +53,10 @@ var structuredContentDoc = "## Structured content\n\n" +
 	"with `truncated` set means the data is too large, not that there is none. " +
 	"`find_series` and `list_label_values` also list no more entries than `limit` or their default allows. " +
 	"The text and `structuredContent` are cut separately, so they may stop at different entries.\n\n" +
-	"`\"unlimited\": \"true\"` lifts both caps on the query tools; the answer then carries the result twice, " +
-	"which roughly doubles its size and the server's peak memory."
+	"An answer carries its result twice, as text and as `structuredContent`, " +
+	fmt.Sprintf("so with both at their cap it is about %d bytes. ", 2*MaxResultLength) +
+	"`\"unlimited\": \"true\"` lifts both caps on the query tools; the second copy then also at least doubles " +
+	"the server's peak memory."
 
 // docsServer is an MCP server with every tool registered, built once.
 var docsServer = sync.OnceValues(func() (*mcpserver.MCPServer, error) {

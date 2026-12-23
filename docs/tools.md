@@ -21,7 +21,7 @@ The backend's warnings and info annotations are in `warnings` and `infos`. The q
 
 `structuredContent` is at most 50000 bytes of JSON, so it can be cut while the text is complete. Entries are complete and kept from the start, and `truncated` then gives `total` (entries the backend returned), `omitted`, `reason` and `narrow`. An entry that does not fit ends the list: an empty `result` with `truncated` set means the data is too large, not that there is none. `find_series` and `list_label_values` also list no more entries than `limit` or their default allows. The text and `structuredContent` are cut separately, so they may stop at different entries.
 
-`"unlimited": "true"` lifts both caps on the query tools; the answer then carries the result twice, which roughly doubles its size and the server's peak memory.
+An answer carries its result twice, as text and as `structuredContent`, so with both at their cap it is about 100000 bytes. `"unlimited": "true"` lifts both caps on the query tools; the second copy then also at least doubles the server's peak memory.
 
 ## Tool list
 
