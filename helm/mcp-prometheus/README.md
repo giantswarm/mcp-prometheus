@@ -46,7 +46,7 @@ again, so a rotated credential reaches it only with a new pod:
 |-----|------|---------|-------------|
 | prometheus.url | string | `""` | Base URL of the Prometheus or Mimir API, such as http://mimir-gateway.mimir.svc/prometheus. Its credentials, TLS settings and default tenant are the PROMETHEUS_* variables of the README, set in extraEnv. |
 | alertmanager.url | string | `""` | Base URL of the Alertmanager API, such as http://mimir-gateway.mimir.svc/alertmanager. It shares the credentials and TLS settings of Prometheus. |
-| allowBackendURLOverrides | bool | `true` | Let a tool call name another Prometheus or Alertmanager URL. The configured credentials are not sent there. |
+| allowBackendURLOverrides | bool | `false` | Let a tool call name another Prometheus or Alertmanager URL. The configured credentials are not sent there. |
 | tenancy.mode | string | `""` | grafana-organization (the default while empty) reads GrafanaOrganization resources, static uses the tenants below, none passes org_id on as given, for a Prometheus without tenants. |
 | tenancy.static.tenants | list | `[]` | The Mimir tenant IDs of every authenticated person. |
 | tenancy.static.groups | object | `{}` | The Mimir tenant IDs by Dex group, such as team-ops: [prod-eu]. |

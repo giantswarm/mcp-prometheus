@@ -285,6 +285,24 @@ tests:
           path: spec.template.spec.containers[0].args
           content: --static-tenants=prod-eu,prod-us
 
+  - it: refuses backend URL overrides by default
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: MCP_ALLOW_BACKEND_URL_OVERRIDES, value: "false"}
+          count: 1
+
+  - it: allows backend URL overrides on request
+    template: templates/deployment.yaml
+    set:
+      allowBackendURLOverrides: true
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: MCP_ALLOW_BACKEND_URL_OVERRIDES}
+          any: true
+
   - it: passes the backends to the server, over app.env
     template: templates/deployment.yaml
     set:
