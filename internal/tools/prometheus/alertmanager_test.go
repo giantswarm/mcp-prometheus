@@ -456,7 +456,7 @@ func TestHandleGetAlertmanagerAlertsTruncatesOnAlertBoundaries(t *testing.T) {
 			var got struct {
 				Count     int                 `json:"count"`
 				Alerts    []AlertmanagerAlert `json:"alerts"`
-				Truncated *alertsTruncation   `json:"truncated"`
+				Truncated *truncation         `json:"truncated"`
 			}
 			if err := json.Unmarshal([]byte(text), &got); err != nil {
 				t.Fatalf("answer is not valid JSON: %v", err)

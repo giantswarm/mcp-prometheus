@@ -278,12 +278,12 @@ type alertmanagerAnswer struct {
 	Count     int               `json:"count"`
 	Tenants   []string          `json:"tenants,omitempty"`
 	Alerts    []json.RawMessage `json:"alerts"`
-	Truncated *alertsTruncation `json:"truncated,omitempty"`
+	Truncated *truncation       `json:"truncated,omitempty"`
 }
 
-// alertsTruncation tells the caller how many alerts an answer left out, why,
+// truncation tells the caller how many entries an answer left out, why,
 // and how to narrow the read.
-type alertsTruncation struct {
+type truncation struct {
 	Total   int    `json:"total"`
 	Omitted int    `json:"omitted"`
 	Reason  string `json:"reason"`
@@ -306,7 +306,7 @@ func encodeAlertmanagerAnswer(alerts []AlertmanagerAlert, tenants []string, limi
 	encode := func(kept int, reason string) ([]byte, error) {
 		answer := alertmanagerAnswer{Count: kept, Tenants: tenants, Alerts: raw[:kept]}
 		if kept < len(raw) {
-			answer.Truncated = &alertsTruncation{Total: len(raw), Omitted: len(raw) - kept, Reason: reason, Narrow: alertmanagerNarrowing}
+			answer.Truncated = &truncation{Total: len(raw), Omitted: len(raw) - kept, Reason: reason, Narrow: alertmanagerNarrowing}
 		}
 		return json.Marshal(answer)
 	}
