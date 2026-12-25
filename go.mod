@@ -14,7 +14,7 @@ require (
 	github.com/mark3labs/mcp-go v1.10.0
 	github.com/mark3labs/mcp-go/otel v0.54.1-0.20261215112154-3268cdbdf814
 	github.com/prometheus/client_golang v1.25.0
-	github.com/prometheus/common v0.74.0
+	github.com/prometheus/common v0.75.0
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/otel v1.48.0
