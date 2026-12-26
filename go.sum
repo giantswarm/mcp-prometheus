@@ -284,8 +284,8 @@ github.com/kylelemons/godebug v1.1.0 h1:RPNrshWIDI6G2gRW9EHilWtl7Z6Sb1BR0xunSBf0
 github.com/kylelemons/godebug v1.1.0/go.mod h1:9/0rRGxNHcop5bhtWyNeEfOS8JIWk580+fNqagV/RAw=
 github.com/mark3labs/mcp-go v1.10.0 h1:fVE6a/86THeSoYWnOtKShxnpRRBw2fecHOC30aqEuWc=
 github.com/mark3labs/mcp-go v1.10.0/go.mod h1:2HkLy2vQVsvpRyVsDqgBm/I7BxpeuKKhT8iUNRJwtuQ=
-github.com/mark3labs/mcp-go/otel v0.54.1-0.20261215112154-3268cdbdf814 h1:H55N3aZhNZVGzFCjGvqQ5MlqYKdasVjEPwW5ShP0u48=
-github.com/mark3labs/mcp-go/otel v0.54.1-0.20261215112154-3268cdbdf814/go.mod h1:0rJZPhmCDLZ+jlRTxRvGz/rjqKMrbHA1gJuhZ3eEPyg=
+github.com/mark3labs/mcp-go/otel v0.54.1-0.20261226060945-57bfce98f464 h1:enpFRUhHAJ1h/0VG6/cV+oLWXjjKVh9Rq2DNFcuekfs=
+github.com/mark3labs/mcp-go/otel v0.54.1-0.20261226060945-57bfce98f464/go.mod h1:FFv88diXw9d5pFEgIopQZ3DEVMCbHdxC2h/wsNB9g2c=
 github.com/mattn/go-colorable v0.1.14 h1:9A9LHSqF/7dyVVX6g0U9cwm9pG3kP9gSzcuIPHPsaIE=
 github.com/mattn/go-colorable v0.1.14/go.mod h1:6LmQG8QLFO4G5z1gPvYEzlUgJ2wF+stgPZH1UqBm1s8=
 github.com/mattn/go-isatty v0.0.20 h1:xfD0iDuEKnDkl03q4limB+vH+GxLEtL/jb4xVJSWWEY=
