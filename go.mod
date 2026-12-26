@@ -12,7 +12,7 @@ require (
 	github.com/giantswarm/selfupdate-cosign v0.3.30
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/mark3labs/mcp-go v1.10.0
-	github.com/mark3labs/mcp-go/otel v0.54.1-0.20261215112154-3268cdbdf814
+	github.com/mark3labs/mcp-go/otel v0.54.1-0.20261226060945-57bfce98f464
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/common v0.74.0
 	github.com/spf13/cobra v1.10.2
